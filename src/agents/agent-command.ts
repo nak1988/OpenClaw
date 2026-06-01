@@ -97,6 +97,7 @@ import { listOpenAIAuthProfileProvidersForAgentRuntime } from "./openai-codex-ro
 import { classifyEmbeddedPiRunResultForModelFallback } from "./pi-embedded-runner/result-fallback-classifier.js";
 import { resolveProviderIdForAuth } from "./provider-auth-aliases.js";
 import { hydrateResolvedSkillsAsync } from "./skills/snapshot-hydration.js";
+import { formatSoulReflectionNotice, maybeFireSoulReflection } from "./soul-reflection-runner.js";
 import { normalizeSpawnedRunMetadata } from "./spawned-context.js";
 import { resolveAgentTimeoutMs } from "./timeout.js";
 import { ensureAgentWorkspace } from "./workspace.js";
@@ -561,6 +562,21 @@ async function agentCommandInternal(
     modelManifestContext,
   } = prepared;
   let sessionEntry = prepared.sessionEntry;
+
+  if (!isRawModelRun && opts.skipSoulReflection !== true) {
+    const reflectionOutcome = await maybeFireSoulReflection({
+      cfg,
+      sessionKey,
+      workspaceDir,
+      userMessage: body,
+      turnsSinceLast: 0,
+      channel: opts.channel,
+      skipSoulReflection: opts.skipSoulReflection,
+    });
+    if (reflectionOutcome.status === "fired" && reflectionOutcome.appendedRule) {
+      runtime.log(formatSoulReflectionNotice(reflectionOutcome.appendedRule));
+    }
+  }
 
   try {
     if (opts.deliver === true) {
