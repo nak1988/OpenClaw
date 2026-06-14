@@ -1,11 +1,11 @@
 {
   "fallbackKeys": [],
-  "generatedAt": "2026-06-17T14:15:40.718Z",
+  "generatedAt": "2026-06-17T14:06:26.876Z",
   "locale": "tr",
   "model": "claude-opus-4-8",
   "provider": "anthropic",
-  "sourceHash": "8b52ddcb7666a709aa96ea2622a9040a0b4097ffd6d3144ed634715a0d4ac63e",
-  "totalKeys": 1413,
-  "translatedKeys": 1413,
+  "sourceHash": "aacfdb54fa88169b387a4cfc771c8b2b6236925f55d3615eb63eaeeae32ff36d",
+  "totalKeys": 1381,
+  "translatedKeys": 1381,
   "workflow": 1
 }
