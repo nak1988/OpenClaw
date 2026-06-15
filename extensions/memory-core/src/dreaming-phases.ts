@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   buildSessionEntry,
   isCronRunSessionKey,
+  isPrimarySessionTranscriptFileName,
   listSessionFilesForAgent,
   loadSessionTranscriptClassificationForAgent,
   normalizeSessionTranscriptPathForComparison,
@@ -862,6 +863,11 @@ async function collectSessionIngestionBatches(params: {
       if (isCheckpointSessionTranscriptPath(absolutePath)) {
         continue;
       }
+      // Archive transcripts (reset/deleted) are excluded from the dreaming corpus
+      // but stay accessible via listSessionFilesForAgent for memory_search/QMD.
+      if (!isPrimarySessionTranscriptFileName(path.basename(absolutePath))) {
+        continue;
+      }
       const normalizedPath = normalizeSessionTranscriptPathForComparison(absolutePath);
       sessionFiles.push({
         agentId,
@@ -900,7 +906,9 @@ async function collectSessionIngestionBatches(params: {
         store: Record<string, { spawnedBy?: unknown }>,
       ): boolean {
         const cached = cronKeyCache.get(key);
-        if (cached !== undefined) return cached;
+        if (cached !== undefined) {
+          return cached;
+        }
         const entry = store[key];
         if (!entry) {
           cronKeyCache.set(key, false);
@@ -920,12 +928,18 @@ async function collectSessionIngestionBatches(params: {
         return false;
       }
       for (const sessionFile of sessionFiles) {
-        if (sessionFile.generatedByCronRun) continue;
+        if (sessionFile.generatedByCronRun) {
+          continue;
+        }
         const store = sessionStores.get(sessionFile.agentId);
-        if (!store) continue;
+        if (!store) {
+          continue;
+        }
         const fileName = path.basename(sessionFile.absolutePath);
         const sessionId = parseUsageCountedSessionIdFromFileName(fileName);
-        if (!sessionId) continue;
+        if (!sessionId) {
+          continue;
+        }
         for (const [key, entry] of Object.entries(store)) {
           if (entry.sessionId === sessionId) {
             if (isCronDescendant(key, store)) {
