@@ -37,7 +37,7 @@ import {
   normalizeSecretsPlanOptions,
   resolveValidatedPlanTarget,
 } from "./plan.js";
-import { listKnownSecretEnvVarNames } from "./provider-env-vars.js";
+import { getProviderEnvVars, listKnownSecretEnvVarNames } from "./provider-env-vars.js";
 import { resolveSecretRefValue } from "./resolve.js";
 import { prepareSecretsRuntimeSnapshot } from "./runtime.js";
 import { assertExpectedResolvedSecretValue } from "./secret-value.js";
@@ -91,6 +91,7 @@ type ConfigTargetMutationResult = {
   resolvedTargets: ResolvedPlanTargetEntry[];
   scrubbedValues: Set<string>;
   providerTargets: Set<string>;
+  authProfileProviderByTarget: Map<SecretsPlanTarget, string>;
   configChanged: boolean;
   authStoreByPath: Map<string, Record<string, unknown>>;
   authStoreAgentDirByPath: Map<string, string>;
@@ -275,9 +276,35 @@ async function projectPlanState(params: {
     enabled: options.scrubLegacyAuthJson,
   });
 
+  const knownSecretEnvKeys = new Set(listKnownSecretEnvVarNames());
+  const scrubbedProviderEnvKeys = new Set<string>();
+  for (const { resolved, target } of targetMutations.resolvedTargets) {
+    const migratesProviderAuth =
+      resolved.entry.trackProviderShadowing === true || resolved.entry.authProfileType != null;
+    if (migratesProviderAuth) {
+      const providerId = (
+        resolved.providerId ??
+        target.providerId ??
+        target.authProfileProvider ??
+        targetMutations.authProfileProviderByTarget.get(target) ??
+        ""
+      ).trim();
+      if (providerId) {
+        for (const envKey of getProviderEnvVars(normalizeProviderId(providerId))) {
+          scrubbedProviderEnvKeys.add(envKey);
+        }
+      }
+    }
+    const envRefId = target.ref.source === "env" ? target.ref.id.trim() : "";
+    if (envRefId && knownSecretEnvKeys.has(envRefId)) {
+      scrubbedProviderEnvKeys.add(envRefId);
+    }
+  }
+
   const envRawByPath = scrubEnvFiles({
     env: params.env,
     scrubbedValues: targetMutations.scrubbedValues,
+    scrubbedProviderEnvKeys,
     changedFiles,
     enabled: options.scrubEnv,
   });
@@ -324,11 +351,12 @@ function applyConfigTargetMutations(params: {
   }));
   const scrubbedValues = new Set<string>();
   const providerTargets = new Set<string>();
+  const authProfileProviderByTarget = new Map<SecretsPlanTarget, string>();
   let configChanged = false;
 
   for (const { target, resolved } of resolvedTargets) {
     if (resolved.entry.configFile === "auth-profiles.json") {
-      const authStoreChanged = applyAuthProfileTargetMutation({
+      const authProfileMutation = applyAuthProfileTargetMutation({
         target,
         resolved,
         nextConfig: params.nextConfig,
@@ -337,7 +365,10 @@ function applyConfigTargetMutations(params: {
         authStoreAgentDirByPath: params.authStoreAgentDirByPath,
         scrubbedValues,
       });
-      if (authStoreChanged) {
+      if (authProfileMutation.provider) {
+        authProfileProviderByTarget.set(target, authProfileMutation.provider);
+      }
+      if (authProfileMutation.changed) {
         const agentId = (target.agentId ?? "").trim();
         if (!agentId) {
           throw new Error(`Missing required agentId for auth-profiles target ${target.path}.`);
@@ -389,6 +420,7 @@ function applyConfigTargetMutations(params: {
     resolvedTargets,
     scrubbedValues,
     providerTargets,
+    authProfileProviderByTarget,
     configChanged,
     authStoreByPath: params.authStoreByPath,
     authStoreAgentDirByPath: params.authStoreAgentDirByPath,
@@ -586,6 +618,14 @@ function ensureAuthProfileContainer(params: {
   return changed;
 }
 
+function resolveAuthProfileTargetProvider(
+  store: MutableAuthProfileStore,
+  resolved: ResolvedPlanTargetEntry["resolved"],
+): string {
+  const provider = getPath(store, [...resolved.pathSegments.slice(0, 2), "provider"]);
+  return isNonEmptyString(provider) ? provider.trim() : "";
+}
+
 function applyAuthProfileTargetMutation(params: {
   target: SecretsPlanTarget;
   resolved: ResolvedPlanTargetEntry["resolved"];
@@ -594,9 +634,9 @@ function applyAuthProfileTargetMutation(params: {
   authStoreByPath: Map<string, Record<string, unknown>>;
   authStoreAgentDirByPath: Map<string, string>;
   scrubbedValues: Set<string>;
-}): boolean {
+}): { changed: boolean; provider: string } {
   if (params.resolved.entry.configFile !== "auth-profiles.json") {
-    return false;
+    return { changed: false, provider: "" };
   }
   const { store } = resolveAuthStoreForTarget({
     target: params.target,
@@ -610,6 +650,7 @@ function applyAuthProfileTargetMutation(params: {
     resolved: params.resolved,
     store,
   });
+  const provider = resolveAuthProfileTargetProvider(store, params.resolved);
   const targetPathSegments = params.resolved.pathSegments;
   const usesSiblingRef = params.resolved.entry.secretShape === "sibling_ref"; // pragma: allowlist secret
   if (usesSiblingRef) {
@@ -624,7 +665,7 @@ function applyAuthProfileTargetMutation(params: {
     const wroteRef = setPathCreateStrict(store, refPathSegments, params.target.ref);
     const deletedPlaintext = deletePathStrict(store, targetPathSegments);
     changed = changed || wroteRef || deletedPlaintext;
-    return changed;
+    return { changed, provider };
   }
   const previous = getPath(store, targetPathSegments);
   if (isNonEmptyString(previous)) {
@@ -632,7 +673,7 @@ function applyAuthProfileTargetMutation(params: {
   }
   const wroteRef = setPathCreateStrict(store, targetPathSegments, params.target.ref);
   changed = changed || wroteRef;
-  return changed;
+  return { changed, provider };
 }
 
 function scrubLegacyAuthJsonStores(params: {
@@ -672,11 +713,16 @@ function scrubLegacyAuthJsonStores(params: {
 function scrubEnvFiles(params: {
   env: NodeJS.ProcessEnv;
   scrubbedValues: Set<string>;
+  scrubbedProviderEnvKeys: Set<string>;
   changedFiles: Set<string>;
   enabled: boolean;
 }): Map<string, string> {
   const envRawByPath = new Map<string, string>();
-  if (!params.enabled || params.scrubbedValues.size === 0) {
+  if (
+    !params.enabled ||
+    params.scrubbedValues.size === 0 ||
+    params.scrubbedProviderEnvKeys.size === 0
+  ) {
     return envRawByPath;
   }
   const envPath = path.join(resolveConfigDir(params.env, os.homedir), ".env");
@@ -684,11 +730,7 @@ function scrubEnvFiles(params: {
     return envRawByPath;
   }
   const current = fs.readFileSync(envPath, "utf8");
-  const scrubbed = scrubEnvRaw(
-    current,
-    params.scrubbedValues,
-    new Set(listKnownSecretEnvVarNames()),
-  );
+  const scrubbed = scrubEnvRaw(current, params.scrubbedValues, params.scrubbedProviderEnvKeys);
   if (scrubbed.removed > 0 && scrubbed.nextRaw !== current) {
     envRawByPath.set(envPath, scrubbed.nextRaw);
     params.changedFiles.add(envPath);
