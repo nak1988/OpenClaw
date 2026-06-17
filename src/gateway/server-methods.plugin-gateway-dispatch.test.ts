@@ -49,7 +49,7 @@ describe("handleGatewayRequest plugin gateway dispatch", () => {
           role: "operator",
           scopes: [WRITE_SCOPE],
           client: {
-            id: "openclaw-cli",
+            id: "cli",
             version: "test",
             platform: "linux",
             mode: "cli",
@@ -61,7 +61,7 @@ describe("handleGatewayRequest plugin gateway dispatch", () => {
       isWebchatConnect: () => false,
       context: {
         logGateway: { warn: vi.fn() },
-      } as Parameters<typeof handleGatewayRequest>[0]["context"],
+      } as unknown as Parameters<typeof handleGatewayRequest>[0]["context"],
       methodRegistry: staleStartupRegistry,
     });
 
