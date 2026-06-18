@@ -29,7 +29,7 @@ import {
   wrapToolWithBeforeToolCallHook,
 } from "./agent-tools.before-tool-call.js";
 import { createOpenClawCodingTools } from "./agent-tools.js";
-import { CRITICAL_THRESHOLD } from "./tool-loop-detection.js";
+import { CRITICAL_THRESHOLD, GLOBAL_CIRCUIT_BREAKER_THRESHOLD } from "./tool-loop-detection.js";
 import type { AnyAgentTool } from "./tools/common.js";
 import { callGatewayTool } from "./tools/gateway.js";
 
@@ -234,6 +234,20 @@ describe("before_tool_call loop detection behavior", () => {
     };
   }
 
+  function createStableNoProgressTool(name: string) {
+    const execute = vi.fn().mockResolvedValue({
+      content: [{ type: "text", text: "no progress" }],
+      details: { status: "blocked", deniedReason: "plugin-before-tool-call" },
+    });
+    return createWrappedTool(name, execute, {
+      ...enabledLoopDetectionContext,
+      loopDetection: {
+        enabled: true,
+        detectors: { genericRepeat: false, knownPollNoProgress: false, pingPong: false },
+      },
+    });
+  }
+
   function expectCriticalLoopEvent(
     loopEvent: DiagnosticToolLoopEvent | undefined,
     params: {
@@ -385,6 +399,29 @@ describe("before_tool_call loop detection behavior", () => {
 
     const result = await tool.execute(`read-${CRITICAL_THRESHOLD}`, params, undefined, undefined);
     expectToolLoopBlockedResult(result, "identical outcomes");
+  });
+
+  it("blocks a different tool after session-global no-progress outcomes accumulate", async () => {
+    const tools = [
+      createStableNoProgressTool("wecom_mcp"),
+      createStableNoProgressTool("exec"),
+      createStableNoProgressTool("memory_search"),
+    ];
+
+    for (let i = 0; i < GLOBAL_CIRCUIT_BREAKER_THRESHOLD; i += 1) {
+      const tool = tools[Math.floor(i / 10)];
+      expect(tool).toBeDefined();
+      await expectUnblockedToolExecution(tool, `no-progress-${i}`, { action: "status" });
+    }
+
+    const nextTool = createStableNoProgressTool("sessions_list");
+    const result = await nextTool.execute(
+      "after-global-threshold",
+      { limit: 5 },
+      undefined,
+      undefined,
+    );
+    expectToolLoopBlockedResult(result, "global circuit breaker");
   });
 
   it("does not carry loop history across run ids", async () => {
