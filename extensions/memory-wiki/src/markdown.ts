@@ -124,6 +124,7 @@ const MAX_WIKI_SAFE_WRITE_FILENAME_COMPONENT_BYTES =
   Buffer.byteLength(FS_SAFE_PINNED_WRITE_TEMP_SUFFIX) -
   Buffer.byteLength(".");
 const WIKI_SEGMENT_HASH_BYTES = 12;
+const WIKI_RESERVED_PAGE_STEMS = new Set(["index"]);
 const HUMAN_START_MARKER = "<!-- openclaw:human:start -->";
 const HUMAN_END_MARKER = "<!-- openclaw:human:end -->";
 
@@ -178,12 +179,21 @@ export function readWikiPageTitle(raw: string, fallbackName?: string): string | 
   );
 }
 
+export function slugifyWikiPageStem(raw: string): string {
+  const slug = slugifyWikiSegment(raw);
+  if (!WIKI_RESERVED_PAGE_STEMS.has(slug)) {
+    return slug;
+  }
+  const suffix = createHash("sha1").update(raw).digest("hex").slice(0, WIKI_SEGMENT_HASH_BYTES);
+  return `${slug}-${suffix}`;
+}
+
 export async function resolveTitleKeyedWikiSlug(params: {
   title: string;
   readExistingTitleBySlug: (slug: string) => Promise<string | undefined>;
 }): Promise<string> {
   const canonicalTitle = params.title.trim();
-  const baseSlug = slugifyWikiSegment(canonicalTitle);
+  const baseSlug = slugifyWikiPageStem(canonicalTitle);
   const existingTitle = await params.readExistingTitleBySlug(baseSlug);
   if (existingTitle === undefined || existingTitle.trim() === canonicalTitle) {
     return baseSlug;
