@@ -22,7 +22,7 @@ import {
   isTelegramExecApprovalHandlerConfigured,
   shouldHandleTelegramExecApprovalRequest,
 } from "./exec-approvals.js";
-import { editMessageReplyMarkupTelegram, sendMessageTelegram, sendTypingTelegram } from "./send.js";
+import { deleteMessageTelegram, sendMessageTelegram, sendTypingTelegram } from "./send.js";
 
 const log = createSubsystemLogger("telegram/approvals");
 
@@ -179,9 +179,11 @@ export const telegramApprovalNativeRuntime = createChannelApprovalNativeRuntimeA
       if (!resolved) {
         return;
       }
-      const editReplyMarkup =
-        resolved.context.deps?.editReplyMarkup ?? editMessageReplyMarkupTelegram;
-      await editReplyMarkup(entry.chatId, entry.messageId, [], {
+      // FIX #56286: Delete the approval message entirely after resolution
+      // instead of only clearing its inline keyboard. The approval bubble
+      // should be fully dismissed, leaving a cleaner chat.
+      const deleteMsg = resolved.context.deps?.deleteMessage ?? deleteMessageTelegram;
+      await deleteMsg(entry.chatId, entry.messageId, {
         cfg,
         token: resolved.context.token,
         accountId: resolved.accountId,
