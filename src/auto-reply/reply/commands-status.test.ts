@@ -1405,6 +1405,7 @@ describe("buildStatusReply subagent summary", () => {
             models: {
               providers: {
                 openai: {
+                  baseUrl: "https://chatgpt.com/backend-api/codex",
                   models: [{ ...codexStatusModel, contextWindow: 258_000, contextTokens: 258_000 }],
                 },
               },
