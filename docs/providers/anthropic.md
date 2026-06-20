@@ -342,6 +342,29 @@ OpenClaw supports Anthropic's prompt caching feature for API-key auth.
     `anthropic/claude-opus-4-8` and its `claude-cli` variant have a 1M context
     window by default — no `params.context1m: true` needed.
   </Accordion>
+
+  <Accordion title="Claude Code user-agent version (OAuth)">
+    Anthropic OAuth/subscription requests to `api.anthropic.com` are sent with a
+    `claude-cli/<version>` user-agent so they are accepted on the Claude
+    subscription path. OpenClaw ships a current default version, but Anthropic
+    validates this user-agent against a recency window. If Anthropic tightens
+    that window before the next OpenClaw release, OAuth requests can start
+    failing with `authentication_error: Invalid bearer token` even though the
+    token itself is valid.
+
+    Set `OPENCLAW_CLAUDE_CODE_VERSION` to a current Claude Code version (a bare
+    semver such as `2.1.180`) to override the bundled default without waiting for
+    a release:
+
+    ```bash
+    OPENCLAW_CLAUDE_CODE_VERSION=2.1.180 openclaw gateway start
+    ```
+
+    Run `claude --version` (if you have Claude Code installed) to find a current
+    value. Malformed values are ignored and the bundled default is used. This
+    only affects the Anthropic OAuth bearer-auth path (`sk-ant-oat...`); API-key
+    auth is unaffected.
+  </Accordion>
 </AccordionGroup>
 
 ## Troubleshooting
@@ -349,6 +372,14 @@ OpenClaw supports Anthropic's prompt caching feature for API-key auth.
 <AccordionGroup>
   <Accordion title="401 errors / token suddenly invalid">
     Anthropic token auth expires and can be revoked. For new setups, use an Anthropic API key instead.
+  </Accordion>
+
+  <Accordion title='OAuth "Invalid bearer token" despite a valid token'>
+    If Anthropic OAuth requests fail with `authentication_error: Invalid bearer token`
+    while the same token works in the standalone `claude` CLI, the bundled
+    `claude-cli/<version>` user-agent may be older than Anthropic's accepted
+    recency window. Override it with `OPENCLAW_CLAUDE_CODE_VERSION` set to a
+    current Claude Code version — see [Claude Code user-agent version](#advanced-configuration).
   </Accordion>
 
   <Accordion title='No API key found for provider "anthropic"'>
