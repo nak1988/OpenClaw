@@ -1,7 +1,25 @@
 // Covers channel account summary rendering.
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChannelPlugin } from "../channels/plugins/types.js";
 import { buildChannelSummary } from "./channel-summary.js";
+
+const mocks = vi.hoisted(() => ({
+  listExplicitConfiguredChannelIdsForConfig: vi.fn(() => [] as string[]),
+  resolveMissingOfficialExternalChannelPluginRepairHint: vi.fn(() => null),
+}));
+
+vi.mock("../plugins/channel-plugin-ids.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../plugins/channel-plugin-ids.js")>();
+  return {
+    ...actual,
+    listExplicitConfiguredChannelIdsForConfig: mocks.listExplicitConfiguredChannelIdsForConfig,
+  };
+});
+
+vi.mock("../plugins/official-external-plugin-repair-hints.js", () => ({
+  resolveMissingOfficialExternalChannelPluginRepairHint:
+    mocks.resolveMissingOfficialExternalChannelPluginRepairHint,
+}));
 
 const isFixtureAccountConfigured = (account: unknown) =>
   Boolean((account as { configured?: boolean }).configured);
@@ -188,6 +206,11 @@ function makeFallbackSummaryPlugin(params: {
 }
 
 describe("buildChannelSummary", () => {
+  beforeEach(() => {
+    mocks.listExplicitConfiguredChannelIdsForConfig.mockReturnValue([]);
+    mocks.resolveMissingOfficialExternalChannelPluginRepairHint.mockReturnValue(null);
+  });
+
   it("preserves Slack HTTP signing-secret unavailable state from source config", async () => {
     const lines = await buildChannelSummary({ marker: "resolved", channels: {} } as never, {
       colorize: false,
@@ -308,5 +331,36 @@ describe("buildChannelSummary", () => {
     });
 
     expect(lines).toEqual(["Fallback: not configured"]);
+  });
+
+  it("surfaces configured official external channels when the plugin is missing", async () => {
+    mocks.listExplicitConfiguredChannelIdsForConfig.mockReturnValue(["feishu"]);
+    mocks.resolveMissingOfficialExternalChannelPluginRepairHint.mockReturnValue({
+      channelId: "feishu",
+      pluginId: "feishu",
+      label: "Feishu",
+      installSpec: "@openclaw/feishu",
+      installCommand: "openclaw plugins install @openclaw/feishu",
+      doctorFixCommand: "openclaw doctor --fix",
+      repairHint:
+        "Install the official external plugin with: openclaw plugins install @openclaw/feishu, or run: openclaw doctor --fix.",
+    });
+    const lines = await buildChannelSummary(
+      {
+        channels: {
+          feishu: { appId: "cli_xxx" },
+        },
+      } as never,
+      {
+        colorize: false,
+        includeAllowFrom: false,
+        plugins: [],
+      },
+    );
+
+    expect(lines).toEqual([
+      "Missing official external plugins:",
+      "  - Feishu: Install the official external plugin with: openclaw plugins install @openclaw/feishu, or run: openclaw doctor --fix.",
+    ]);
   });
 });

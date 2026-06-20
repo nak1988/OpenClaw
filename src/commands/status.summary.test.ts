@@ -5,6 +5,7 @@ import type { TaskRecord, TaskRegistrySummary } from "../tasks/task-registry.typ
 
 const statusSummaryMocks = vi.hoisted(() => ({
   hasConfiguredChannelsForReadOnlyScope: vi.fn(() => true),
+  listConfiguredAnnounceChannelIdsForConfig: vi.fn(() => ["telegram"]),
   buildChannelSummary: vi.fn(async () => ["ok"]),
   resolveProviderStaticModel: vi.fn(),
   listSessionEntries: vi.fn<
@@ -66,6 +67,8 @@ const statusSummaryMocks = vi.hoisted(() => ({
 
 vi.mock("../plugins/channel-plugin-ids.js", () => ({
   hasConfiguredChannelsForReadOnlyScope: statusSummaryMocks.hasConfiguredChannelsForReadOnlyScope,
+  listConfiguredAnnounceChannelIdsForConfig:
+    statusSummaryMocks.listConfiguredAnnounceChannelIdsForConfig,
 }));
 
 vi.mock("./status.summary.runtime.js", () => ({
@@ -172,6 +175,7 @@ vi.mock("./status.link-channel.js", () => ({
 }));
 
 const { buildChannelSummary } = await import("../infra/channel-summary.js");
+const { projectConfigOntoRuntimeSourceSnapshot } = await import("../config/config.js");
 const { resolveStorePath } = await import("../config/sessions/paths.js");
 const { listGatewayAgentsBasic } = await import("../gateway/agent-list.js");
 const { resolveLinkChannelContext } = await import("./status.link-channel.js");
@@ -232,6 +236,7 @@ describe("getStatusSummary", () => {
       },
     ];
     statusSummaryMocks.hasConfiguredChannelsForReadOnlyScope.mockReturnValue(true);
+    statusSummaryMocks.listConfiguredAnnounceChannelIdsForConfig.mockReturnValue(["telegram"]);
     statusSummaryMocks.buildChannelSummary.mockResolvedValue(["ok"]);
     statusSummaryMocks.resolveProviderStaticModel.mockReset();
     statusSummaryMocks.resolveProviderStaticModel.mockImplementation(
@@ -334,6 +339,7 @@ describe("getStatusSummary", () => {
 
   it("skips channel summary imports when no channels are configured", async () => {
     statusSummaryMocks.hasConfiguredChannelsForReadOnlyScope.mockReturnValue(false);
+    statusSummaryMocks.listConfiguredAnnounceChannelIdsForConfig.mockReturnValue([]);
 
     const summary = await getStatusSummary();
 
@@ -344,6 +350,52 @@ describe("getStatusSummary", () => {
     });
     expect(buildChannelSummary).not.toHaveBeenCalled();
     expect(resolveLinkChannelContext).not.toHaveBeenCalled();
+  });
+
+  it("builds channel summary for configured missing official external channels", async () => {
+    statusSummaryMocks.hasConfiguredChannelsForReadOnlyScope.mockReturnValue(false);
+    statusSummaryMocks.listConfiguredAnnounceChannelIdsForConfig.mockReturnValue(["feishu"]);
+
+    const summary = await getStatusSummary();
+
+    expect(summary.channelSummary).toStrictEqual(["ok"]);
+    expect(buildChannelSummary).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        colorize: true,
+        includeAllowFrom: true,
+      }),
+    );
+    expect(resolveLinkChannelContext).not.toHaveBeenCalled();
+  });
+
+  it("uses projected source config for channel summary when source config is omitted", async () => {
+    const projectedSourceConfig = {
+      channels: {
+        feishu: {
+          appId: "cli_xxx",
+        },
+      },
+    };
+    vi.mocked(projectConfigOntoRuntimeSourceSnapshot).mockReturnValue(projectedSourceConfig);
+    statusSummaryMocks.hasConfiguredChannelsForReadOnlyScope.mockReturnValue(false);
+    statusSummaryMocks.listConfiguredAnnounceChannelIdsForConfig.mockImplementation(
+      ({ activationSourceConfig }) => (activationSourceConfig?.channels?.feishu ? ["feishu"] : []),
+    );
+
+    const summary = await getStatusSummary();
+
+    expect(summary.channelSummary).toStrictEqual(["ok"]);
+    expect(statusSummaryMocks.listConfiguredAnnounceChannelIdsForConfig).toHaveBeenCalledWith({
+      config: {},
+      activationSourceConfig: projectedSourceConfig,
+    });
+    expect(buildChannelSummary).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        sourceConfig: projectedSourceConfig,
+      }),
+    );
   });
 
   it("skips channel summary imports when explicitly disabled", async () => {
