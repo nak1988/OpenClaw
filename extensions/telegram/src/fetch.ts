@@ -462,16 +462,34 @@ class TelegramTransportAttemptUnhealthyError extends Error {
   }
 }
 
+function isLocalSocketAllocationError(codes: Set<string>): boolean {
+  return codes.has("EADDRNOTAVAIL");
+}
+
 function shouldUseTelegramTransportFallback(err: unknown): boolean {
   if (err instanceof TelegramTransportAttemptUnhealthyError) {
     return true;
   }
+  const codes = collectErrorCodes(err);
+
+  // EADDRNOTAVAIL is a local socket allocation failure -- the kernel cannot
+  // assign a source address/port.  Rotating the remote IP cannot fix this, so
+  // any fallback would be wasted work and produce misleading diagnostics.
+  if (isLocalSocketAllocationError(codes)) {
+    log.warn(
+      `telegram transport error: local socket allocation failure (EADDRNOTAVAIL) ` +
+        `-- check ephemeral port range / network extensions; remote IP rotation ` +
+        `will not help (codes=${formatErrorCodes(err)})`,
+    );
+    return false;
+  }
+
   const ctx: TelegramTransportFallbackContext = {
     message:
       err && typeof err === "object" && "message" in err
         ? normalizeLowercaseStringOrEmpty(String(err.message))
         : "",
-    codes: collectErrorCodes(err),
+    codes,
   };
   const hasFetchFailedEnvelope = ctx.message.includes("fetch failed");
   const hasKnownNetworkCode = FALLBACK_RETRY_ERROR_CODES.some((code) => ctx.codes.has(code));
