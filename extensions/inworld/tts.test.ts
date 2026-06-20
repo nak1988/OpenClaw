@@ -342,4 +342,47 @@ describe("inworldTTS", () => {
     );
     expect(release).toHaveBeenCalledTimes(1);
   });
+
+  it("bounds an oversized audio stream instead of buffering it unbounded", async () => {
+    const encoder = new TextEncoder();
+    const chunk = encoder.encode("a".repeat(8 * 1024 * 1024));
+    let cancelled = false;
+    let enqueued = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        // A misbehaving/huge SSE stream that never ends: each pull enqueues
+        // another 8MiB chunk. An unbounded reader would OOM here.
+        enqueued += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    queueGuardedResponse(new Response(stream, { status: 200 }));
+
+    await expect(inworldTTS({ text: "test", apiKey: "test-key" })).rejects.toThrow(
+      /Inworld TTS audio stream too large: \d+ bytes \(limit: \d+ bytes\)/,
+    );
+    // The cap is enforced after a bounded number of chunks, and the stream is
+    // cancelled so the socket/buffers are released.
+    expect(enqueued).toBeLessThanOrEqual(8);
+    expect(cancelled).toBe(true);
+  });
+
+  it("truncates oversized HTTP error bodies to a bounded snippet", async () => {
+    queueGuardedResponse(new Response("E".repeat(64 * 1024), { status: 500 }));
+
+    let captured: unknown;
+    await inworldTTS({ text: "test", apiKey: "test-key" }).catch((error: unknown) => {
+      captured = error;
+    });
+
+    expect(captured).toBeInstanceOf(Error);
+    const message = (captured as Error).message;
+    expect(message.startsWith("Inworld TTS API error (500): ")).toBe(true);
+    // 400-char cap + the truncation ellipsis, never the full 64KiB body.
+    expect(message.endsWith("…")).toBe(true);
+    expect(message.length).toBeLessThan(64 * 1024);
+  });
 });
