@@ -542,25 +542,18 @@ function isStalledModelCallRecoveryEligible(params: {
   // chunks refresh run activity while emitted progress events are throttled, so
   // active streams stay fresh and silent/non-streaming calls can be recovered.
   //
-  // FIX #94650: Also recover stalled model calls in CLI harness sessions
-  // where hasActiveEmbeddedRun may not be true (e.g. Codex-backed providers).
-  // Use a higher safety threshold (2× stuckSessionAbortMs) when the session
-  // isn't tracked as an active embedded run to avoid false positives.
-  if (
+  // hasActiveModelCall gates on the activity snapshot so that both embedded-run
+  // and CLI-harness sessions (e.g. Codex-backed providers) are eligible.
+  // activeModelCalls is tracked by recordModelStarted which fires for every
+  // session type.
+  return (
     params.classification?.eventType === "session.stalled" &&
     params.classification.classification === "stalled_agent_run" &&
     params.classification.activeWorkKind === "model_call" &&
-    typeof lastProgressAgeMs === "number"
-  ) {
-    if (params.activity?.hasActiveEmbeddedRun === true) {
-      return lastProgressAgeMs >= params.stuckSessionAbortMs;
-    }
-    // CLI/model-only sessions: require 2× the abort window as a conservative
-    // guard against racing with a just-completed call whose cleanup hasn't
-    // propagated yet.
-    return lastProgressAgeMs >= params.stuckSessionAbortMs * 2;
-  }
-  return false;
+    params.activity?.hasActiveModelCall === true &&
+    typeof lastProgressAgeMs === "number" &&
+    lastProgressAgeMs >= params.stuckSessionAbortMs
+  );
 }
 
 function isActiveAbortRecoveryEligible(params: {
