@@ -5,6 +5,7 @@
  */
 import type { Model } from "openclaw/plugin-sdk/llm";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_CLAUDE_CODE_VERSION } from "../llm/providers/claude-code-user-agent.js";
 import { attachModelProviderRequestTransport } from "./provider-request-config.js";
 
 const { buildGuardedModelFetchMock, guardedFetchMock } = vi.hoisted(() => ({
@@ -921,7 +922,9 @@ describe("anthropic transport stream", () => {
     const headers = new Headers(init?.headers);
     expect(headers.get("authorization")).toBe("Bearer sk-ant-oat-example");
     expect(headers.get("x-app")).toBe("cli");
-    expect(headers.get("user-agent")).toContain("claude-cli/");
+    expect(headers.get("user-agent")).toBe(`claude-cli/${DEFAULT_CLAUDE_CODE_VERSION}`);
+    // Regression guard for #94716: stale hardcoded version broke OAuth bearer auth.
+    expect(headers.get("user-agent")).not.toContain("2.1.75");
     const firstCallParams = latestAnthropicRequest().payload;
     const system = requireArray(firstCallParams.system, "system");
     expect(
