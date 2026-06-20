@@ -1367,6 +1367,79 @@ describe("buildStatusReply subagent summary", () => {
     );
   });
 
+  it("uses the session-selected provider for /status usage when runtime state is stale", async () => {
+    const usageResetBase = Math.floor(Date.now() / 1000);
+    providerUsageMock.loadProviderUsageSummary.mockImplementation(
+      async ({ providers = [] } = {}) => ({
+        updatedAt: Date.now(),
+        providers: providers.map((provider) =>
+          provider === "openai"
+            ? {
+                provider: "openai",
+                displayName: "OpenAI",
+                windows: [
+                  {
+                    label: "5h",
+                    usedPercent: 9,
+                    resetAt: (usageResetBase + 60 * 60) * 1000,
+                  },
+                ],
+              }
+            : {
+                provider,
+                displayName: "DeepSeek",
+                windows: [],
+                summary: "Balance ¥42.50",
+              },
+        ),
+      }),
+    );
+
+    const text = await buildStatusText({
+      cfg: {
+        ...baseCfg,
+        agents: {
+          defaults: {
+            model: "deepseek/deepseek-v4-flash",
+          },
+        },
+      },
+      sessionEntry: {
+        sessionId: "sess-status-stale-runtime-selected-usage",
+        updatedAt: 0,
+        providerOverride: "openai",
+        modelOverride: "gpt-5.5",
+        modelOverrideSource: "user",
+        modelProvider: "deepseek",
+        model: "deepseek-v4-flash",
+      },
+      sessionKey: "agent:main:main",
+      parentSessionKey: "agent:main:main",
+      sessionScope: "per-sender",
+      statusChannel: "telegram",
+      provider: "deepseek",
+      model: "deepseek-v4-flash",
+      contextTokens: 1_000_000,
+      resolvedFastMode: false,
+      resolvedVerboseLevel: "off",
+      resolvedReasoningLevel: "off",
+      resolveDefaultThinkingLevel: async () => undefined,
+      isGroup: false,
+      defaultGroupActivation: () => "mention",
+      modelAuthOverride: "oauth (openai:status)",
+      activeModelAuthOverride: "api-key",
+    });
+
+    const normalized = normalizeTestText(text);
+    expect(normalized).toContain("Session selected: openai/gpt-5.5");
+    expect(normalized).toContain("Configured default: deepseek/deepseek-v4-flash");
+    expect(normalized).toContain("Usage: 5h 91% left");
+    expect(normalized).not.toContain("Usage: Balance ¥42.50");
+    expect(providerUsageMock.loadProviderUsageSummary).toHaveBeenCalledWith(
+      expect.objectContaining({ providers: ["openai"] }),
+    );
+  });
+
   it("uses provider-qualified model overrides for /status usage lookup", async () => {
     await withTempHome(
       async (dir) => {
