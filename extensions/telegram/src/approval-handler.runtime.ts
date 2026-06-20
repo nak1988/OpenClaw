@@ -184,7 +184,9 @@ export const telegramApprovalNativeRuntime = createChannelApprovalNativeRuntimeA
     // This is used when buildResolvedResult returns { kind: "delete" }.
     deleteEntry: async ({ cfg, accountId, context, entry }) => {
       const resolved = resolveHandlerContext({ cfg, accountId, context });
-      if (!resolved) return;
+      if (!resolved) {
+        return;
+      }
       const deleteMsg = resolved.context.deps?.deleteMessage ?? deleteMessageTelegram;
       await deleteMsg(entry.chatId, entry.messageId, {
         cfg,

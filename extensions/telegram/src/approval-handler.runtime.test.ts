@@ -134,7 +134,7 @@ describe("telegramApprovalNativeRuntime", () => {
         createdAtMs: 0,
         expiresAtMs: 60_000,
       },
-      resolved: { outcome: "allow-once" },
+      resolved: { id: "req-1", decision: "allow-once", ts: 0 },
       view: {
         approvalKind: "exec",
         approvalId: "req-1",
@@ -172,7 +172,9 @@ describe("telegramApprovalNativeRuntime", () => {
     const deleteMessage = vi.fn().mockResolvedValue({ ok: true });
 
     const deleteEntry = telegramApprovalNativeRuntime.transport?.deleteEntry;
-    if (!deleteEntry) throw new Error("deleteEntry not implemented");
+    if (!deleteEntry) {
+      throw new Error("deleteEntry not implemented");
+    }
 
     await deleteEntry({
       cfg: {} as never,
@@ -203,7 +205,9 @@ describe("telegramApprovalNativeRuntime", () => {
     });
 
     const clearFn = telegramApprovalNativeRuntime.interactions?.clearPendingActions;
-    if (!clearFn) throw new Error("clearPendingActions not implemented");
+    if (!clearFn) {
+      throw new Error("clearPendingActions not implemented");
+    }
 
     await clearFn({
       cfg: {} as never,
