@@ -983,6 +983,38 @@ describe("skills-clawhub", () => {
     expect(fetchClawHubSkillInstallResolutionMock).not.toHaveBeenCalled();
   });
 
+  it("refuses owner-qualified force installs over a skill tracked under a different owner", async () => {
+    const workspaceDir = await tempDirs.make("openclaw-owner-install-clobber-");
+    await writeClawHubOriginFixture({
+      workspaceDir,
+      slug: "weather",
+      ownerHandle: "alice",
+      installedVersion: "1.0.0",
+    });
+
+    const result = await installSkillFromClawHub({
+      workspaceDir,
+      slug: "@bob/weather",
+      force: true,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      throw new Error("expected owner-mismatch install failure");
+    }
+    expect(result.error).toContain(
+      'Skill "weather" is tracked as @alice/weather, not @bob/weather.',
+    );
+    expect(fetchClawHubSkillInstallResolutionMock).not.toHaveBeenCalled();
+    expect(installPackageDirMock).not.toHaveBeenCalled();
+
+    const lock = JSON.parse(
+      await fs.readFile(path.join(workspaceDir, ".clawhub", "lock.json"), "utf8"),
+    ) as { skills: Record<string, Record<string, unknown>> };
+    expect(lock.skills.weather?.ownerHandle).toBe("alice");
+    expect(lock.skills.weather?.version).toBe("1.0.0");
+  });
+
   describe("legacy tracked slugs remain updatable", () => {
     async function createLegacyTrackedSkillFixture(slug: string) {
       const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-skills-clawhub-"));
