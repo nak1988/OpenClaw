@@ -9,16 +9,31 @@ import type { SubagentRunRecord } from "./subagent-registry.types.js";
 const lifecycleMocks = vi.hoisted(() => ({
   getGlobalHookRunner: vi.fn(),
   runSubagentEnded: vi.fn(async () => {}),
+  runSubagentProgressEnded: vi.fn(async () => {}),
 }));
 
 vi.mock("../plugins/hook-runner-global.js", () => ({
   getGlobalHookRunner: lifecycleMocks.getGlobalHookRunner,
 }));
+
+function firstSubagentEndedEvent(): unknown {
+  return (
+    lifecycleMocks.runSubagentEnded.mock.calls as unknown as Array<[event: unknown, ctx: unknown]>
+  )[0]?.[0];
+}
+
 function createRunEntry(): SubagentRunRecord {
   return {
     runId: "run-1",
     childSessionKey: "agent:main:subagent:child-1",
     requesterSessionKey: "agent:main:main",
+    requesterOrigin: {
+      channel: "discord",
+      accountId: "work",
+      to: "channel:123",
+      threadId: "456",
+      messageId: "msg-1",
+    },
     requesterDisplayKey: "main",
     task: "task",
     cleanup: "keep",
@@ -51,6 +66,7 @@ describe("emitSubagentEndedHookOnce", () => {
   beforeEach(() => {
     lifecycleMocks.getGlobalHookRunner.mockClear();
     lifecycleMocks.runSubagentEnded.mockClear();
+    lifecycleMocks.runSubagentProgressEnded.mockClear();
   });
 
   it("treats timing differences as different only after both outcomes have timing", () => {
@@ -112,7 +128,46 @@ describe("emitSubagentEndedHookOnce", () => {
 
     expect(emitted).toBe(true);
     expect(lifecycleMocks.runSubagentEnded).toHaveBeenCalledTimes(1);
+    expect(firstSubagentEndedEvent()).toMatchObject({
+      requester: {
+        channel: "discord",
+        accountId: "work",
+        to: "channel:123",
+        threadId: "456",
+        messageId: "msg-1",
+      },
+    });
     expect(typeof params.entry.endedHookEmittedAt).toBe("number");
+    expect(params.persist).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs subagent_progress_ended hooks without marking subagent_ended emitted", async () => {
+    lifecycleMocks.getGlobalHookRunner.mockReturnValue({
+      hasHooks: (hookName: string) => hookName === "subagent_progress_ended",
+      runSubagentProgressEnded: lifecycleMocks.runSubagentProgressEnded,
+    });
+
+    const params = createEmitParams();
+    const emitted = await mod.emitSubagentProgressEndedHookOnce(params);
+
+    expect(emitted).toBe(true);
+    expect(lifecycleMocks.runSubagentProgressEnded).toHaveBeenCalledTimes(1);
+    expect(lifecycleMocks.runSubagentProgressEnded).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: "run-1",
+        requester: expect.objectContaining({
+          channel: "discord",
+          messageId: "msg-1",
+        }),
+      }),
+      expect.objectContaining({
+        runId: "run-1",
+        childSessionKey: "agent:main:subagent:child-1",
+        requesterSessionKey: "agent:main:main",
+      }),
+    );
+    expect(typeof params.entry.progressEndedHookEmittedAt).toBe("number");
+    expect(params.entry.endedHookEmittedAt).toBeUndefined();
     expect(params.persist).toHaveBeenCalledTimes(1);
   });
 

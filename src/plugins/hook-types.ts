@@ -106,6 +106,7 @@ export type PluginHookName =
   | "subagent_spawning"
   | "subagent_delivery_target"
   | "subagent_spawned"
+  | "subagent_progress_ended"
   | "subagent_ended"
   /** @deprecated Use gateway_stop. */
   | "deactivate"
@@ -148,6 +149,7 @@ export const PLUGIN_HOOK_NAMES = [
   "subagent_spawning",
   "subagent_delivery_target",
   "subagent_spawned",
+  "subagent_progress_ended",
   "subagent_ended",
   "deactivate",
   "gateway_start",
@@ -717,17 +719,23 @@ export type PluginHookSubagentContext = {
 
 export type PluginHookSubagentTargetKind = "subagent" | "acp";
 
+type PluginHookSubagentRequester = {
+  channel?: string;
+  accountId?: string;
+  to?: string;
+  threadId?: string | number;
+};
+
+type PluginHookSubagentDeliveryOrigin = PluginHookSubagentRequester & {
+  messageId?: string | number;
+};
+
 type PluginHookSubagentSpawnBase = {
   childSessionKey: string;
   agentId: string;
   label?: string;
   mode: "run" | "session";
-  requester?: {
-    channel?: string;
-    accountId?: string;
-    to?: string;
-    threadId?: string | number;
-  };
+  requester?: PluginHookSubagentRequester;
   threadRequested: boolean;
 };
 
@@ -762,6 +770,7 @@ export type PluginHookSubagentSpawningResult =
         accountId?: string;
         to?: string;
         threadId?: string | number;
+        messageId?: string | number;
       };
     }
   | {
@@ -772,12 +781,7 @@ export type PluginHookSubagentSpawningResult =
 export type PluginHookSubagentDeliveryTargetEvent = {
   childSessionKey: string;
   requesterSessionKey: string;
-  requesterOrigin?: {
-    channel?: string;
-    accountId?: string;
-    to?: string;
-    threadId?: string | number;
-  };
+  requesterOrigin?: PluginHookSubagentDeliveryOrigin;
   childRunId?: string;
   spawnMode?: "run" | "session";
   expectsCompletionMessage: boolean;
@@ -794,6 +798,7 @@ export type PluginHookSubagentDeliveryTargetResult = {
     accountId?: string;
     to?: string;
     threadId?: string | number;
+    messageId?: string | number;
   };
 };
 
@@ -813,9 +818,15 @@ export type PluginHookSubagentEndedEvent = {
   accountId?: string;
   runId?: string;
   endedAt?: number;
+  requester?: PluginHookSubagentRequester;
   outcome?: "ok" | "error" | "timeout" | "killed" | "reset" | "deleted";
   error?: string;
 };
+
+export type PluginHookSubagentProgressEndedEvent = Pick<
+  PluginHookSubagentEndedEvent,
+  "reason" | "runId" | "endedAt" | "requester" | "outcome"
+>;
 
 export type PluginHookGatewayContext = {
   port?: number;
@@ -1195,6 +1206,10 @@ export type PluginHookHandlerMap = {
     | void;
   subagent_spawned: (
     event: PluginHookSubagentSpawnedEvent,
+    ctx: PluginHookSubagentContext,
+  ) => Promise<void> | void;
+  subagent_progress_ended: (
+    event: PluginHookSubagentProgressEndedEvent,
     ctx: PluginHookSubagentContext,
   ) => Promise<void> | void;
   subagent_ended: (

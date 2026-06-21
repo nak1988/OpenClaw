@@ -135,6 +135,12 @@ export function createSubagentRegistryLifecycleController(params: {
     sendFarewell?: boolean;
     accountId?: string;
   }): Promise<void>;
+  emitSubagentProgressEndedHookForRun(args: {
+    entry: SubagentRunRecord;
+    reason?: SubagentLifecycleEndedReason;
+    sendFarewell?: boolean;
+    accountId?: string;
+  }): Promise<void>;
   notifyContextEngineSubagentEnded(args: {
     childSessionKey: string;
     reason: "completed" | "deleted";
@@ -1243,6 +1249,14 @@ export function createSubagentRegistryLifecycleController(params: {
       completeParams.triggerCleanup &&
       entry.expectsCompletionMessage === true &&
       !suppressedForSteerRestart;
+    if (!suppressedForSteerRestart) {
+      await params.emitSubagentProgressEndedHookForRun({
+        entry,
+        reason: completionReason,
+        sendFarewell: completeParams.sendFarewell,
+        accountId: completeParams.accountId,
+      });
+    }
     if (!shouldDeferEndedHook && shouldEmitEndedHook) {
       await params.emitSubagentEndedHookForRun({
         entry,

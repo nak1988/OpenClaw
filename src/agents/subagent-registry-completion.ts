@@ -75,8 +75,7 @@ export function resolveLifecycleOutcomeFromRunOutcome(
   return SUBAGENT_ENDED_OUTCOME_OK;
 }
 
-/** Emits the subagent_ended hook once per completed run. */
-export async function emitSubagentEndedHookOnce(params: {
+type SubagentCompletionHookParams = {
   entry: SubagentRunRecord;
   reason: SubagentLifecycleEndedReason;
   sendFarewell?: boolean;
@@ -85,7 +84,72 @@ export async function emitSubagentEndedHookOnce(params: {
   error?: string;
   inFlightRunIds: Set<string>;
   persist: () => void;
-}) {
+};
+
+function createSubagentEndedHookEvent(params: SubagentCompletionHookParams) {
+  return {
+    targetSessionKey: params.entry.childSessionKey,
+    targetKind: SUBAGENT_TARGET_KIND_SUBAGENT,
+    reason: params.reason,
+    sendFarewell: params.sendFarewell,
+    accountId: params.accountId,
+    runId: params.entry.runId,
+    endedAt: params.entry.endedAt,
+    requester: {
+      channel: params.entry.requesterOrigin?.channel,
+      accountId: params.entry.requesterOrigin?.accountId,
+      to: params.entry.requesterOrigin?.to,
+      threadId: params.entry.requesterOrigin?.threadId,
+      messageId: params.entry.requesterOrigin?.messageId,
+    },
+    outcome: params.outcome,
+    error: params.error,
+  };
+}
+
+/** Emits the subagent_progress_ended hook once per completed run. */
+export async function emitSubagentProgressEndedHookOnce(params: SubagentCompletionHookParams) {
+  const runId = params.entry.runId.trim();
+  if (!runId) {
+    return false;
+  }
+  if (params.entry.progressEndedHookEmittedAt) {
+    return false;
+  }
+  if (params.inFlightRunIds.has(runId)) {
+    return false;
+  }
+
+  // In-flight guard prevents concurrent completion paths from double-emitting
+  // the hook before progressEndedHookEmittedAt is persisted.
+  params.inFlightRunIds.add(runId);
+  try {
+    const hookRunner = getGlobalHookRunner();
+    if (!hookRunner) {
+      return false;
+    }
+    if (hookRunner?.hasHooks("subagent_progress_ended")) {
+      await hookRunner.runSubagentProgressEnded(createSubagentEndedHookEvent(params), {
+        runId: params.entry.runId,
+        childSessionKey: params.entry.childSessionKey,
+        requesterSessionKey: params.entry.requesterSessionKey,
+      });
+    }
+    params.entry.progressEndedHookEmittedAt = Date.now();
+    params.persist();
+    return true;
+  } catch (err) {
+    log.warn(
+      `failed to emit subagent_progress_ended hook for run ${runId}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return false;
+  } finally {
+    params.inFlightRunIds.delete(runId);
+  }
+}
+
+/** Emits the subagent_ended hook once per completed run. */
+export async function emitSubagentEndedHookOnce(params: SubagentCompletionHookParams) {
   const runId = params.entry.runId.trim();
   if (!runId) {
     return false;
@@ -106,24 +170,11 @@ export async function emitSubagentEndedHookOnce(params: {
       return false;
     }
     if (hookRunner?.hasHooks("subagent_ended")) {
-      await hookRunner.runSubagentEnded(
-        {
-          targetSessionKey: params.entry.childSessionKey,
-          targetKind: SUBAGENT_TARGET_KIND_SUBAGENT,
-          reason: params.reason,
-          sendFarewell: params.sendFarewell,
-          accountId: params.accountId,
-          runId: params.entry.runId,
-          endedAt: params.entry.endedAt,
-          outcome: params.outcome,
-          error: params.error,
-        },
-        {
-          runId: params.entry.runId,
-          childSessionKey: params.entry.childSessionKey,
-          requesterSessionKey: params.entry.requesterSessionKey,
-        },
-      );
+      await hookRunner.runSubagentEnded(createSubagentEndedHookEvent(params), {
+        runId: params.entry.runId,
+        childSessionKey: params.entry.childSessionKey,
+        requesterSessionKey: params.entry.requesterSessionKey,
+      });
     }
     params.entry.endedHookEmittedAt = Date.now();
     params.persist();

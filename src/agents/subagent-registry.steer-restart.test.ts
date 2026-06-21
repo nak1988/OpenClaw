@@ -68,6 +68,7 @@ vi.mock("../config/sessions.js", () => {
 
 const announceSpy = vi.fn(async (_params: unknown) => true);
 const runSubagentEndedHookMock = vi.fn(async (_eventValue?: unknown, _ctx?: unknown) => {});
+const runSubagentProgressEndedHookMock = vi.fn(async (_eventValue?: unknown, _ctx?: unknown) => {});
 const emitSessionLifecycleEventMock = vi.fn();
 const removeInternalSessionEffectsTranscriptMock = vi.fn(async (_sessionFile?: string) => {});
 
@@ -138,11 +139,15 @@ vi.mock("../browser-lifecycle-cleanup.js", () => ({
 
 vi.mock("../plugins/hook-runner-global.js", () => ({
   getGlobalHookRunner: vi.fn(() => ({
-    hasHooks: (hookName: string) => hookName === "subagent_ended",
+    hasHooks: (hookName: string) =>
+      hookName === "subagent_ended" || hookName === "subagent_progress_ended",
     runSubagentEnded: runSubagentEndedHookMock,
+    runSubagentProgressEnded: runSubagentProgressEndedHookMock,
   })),
   getGlobalPluginRegistry: vi.fn(() => null),
-  hasGlobalHooks: vi.fn((hookName: string) => hookName === "subagent_ended"),
+  hasGlobalHooks: vi.fn(
+    (hookName: string) => hookName === "subagent_ended" || hookName === "subagent_progress_ended",
+  ),
   initializeGlobalHookRunner: vi.fn(),
   resetGlobalHookRunner: vi.fn(),
 }));
@@ -182,6 +187,8 @@ describe("subagent registry steer restarts", () => {
     announceSpy.mockResolvedValue(true);
     runSubagentEndedHookMock.mockReset();
     runSubagentEndedHookMock.mockImplementation(async () => {});
+    runSubagentProgressEndedHookMock.mockReset();
+    runSubagentProgressEndedHookMock.mockImplementation(async () => {});
     emitSessionLifecycleEventMock.mockReset();
     removeInternalSessionEffectsTranscriptMock.mockClear();
     mod.resetSubagentRegistryForTests({ persist: false });
@@ -306,6 +313,8 @@ describe("subagent registry steer restarts", () => {
     announceSpy.mockResolvedValue(true);
     runSubagentEndedHookMock.mockReset();
     runSubagentEndedHookMock.mockImplementation(async () => {});
+    runSubagentProgressEndedHookMock.mockReset();
+    runSubagentProgressEndedHookMock.mockImplementation(async () => {});
     emitSessionLifecycleEventMock.mockReset();
     lifecycleHandler = undefined;
     removeInternalSessionEffectsTranscriptMock.mockClear();
@@ -405,6 +414,7 @@ describe("subagent registry steer restarts", () => {
       await waitForRegistrySideEffect(() => {
         expect(announceSpy).toHaveBeenCalledTimes(1);
       });
+      expect(runSubagentProgressEndedHookMock).toHaveBeenCalledTimes(1);
       expect(runSubagentEndedHookMock).not.toHaveBeenCalled();
 
       resolveAnnounce(true);
@@ -433,6 +443,7 @@ describe("subagent registry steer restarts", () => {
       emitLifecycleEnd("run-persistent-session");
 
       await flushAnnounce();
+      expect(runSubagentProgressEndedHookMock).toHaveBeenCalledTimes(1);
       expect(runSubagentEndedHookMock).not.toHaveBeenCalled();
 
       resolveAnnounce(true);

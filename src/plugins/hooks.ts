@@ -77,6 +77,7 @@ import type {
   PluginHookSubagentContext,
   PluginHookSubagentDeliveryTargetEvent,
   PluginHookSubagentDeliveryTargetResult,
+  PluginHookSubagentProgressEndedEvent,
   PluginHookSubagentSpawningEvent,
   PluginHookSubagentSpawningResult,
   PluginHookSubagentEndedEvent,
@@ -152,6 +153,7 @@ export type {
   PluginHookSubagentSpawningEvent,
   PluginHookSubagentSpawningResult,
   PluginHookSubagentSpawnedEvent,
+  PluginHookSubagentProgressEndedEvent,
   PluginHookSubagentEndedEvent,
   PluginHookCronChangedEvent,
   PluginHookGatewayCronDeliveryStatus,
@@ -1500,6 +1502,17 @@ export function createHookRunner(
   }
 
   /**
+   * Run subagent_progress_ended hook.
+   * Runs in parallel (fire-and-forget).
+   */
+  async function runSubagentProgressEnded(
+    event: PluginHookSubagentProgressEndedEvent,
+    ctx: PluginHookSubagentContext,
+  ): Promise<void> {
+    return runVoidHook("subagent_progress_ended", event, ctx);
+  }
+
+  /**
    * Run subagent_ended hook.
    * Runs in parallel (fire-and-forget).
    */
@@ -1661,6 +1674,7 @@ export function createHookRunner(
     runSubagentSpawning,
     runSubagentDeliveryTarget,
     runSubagentSpawned,
+    runSubagentProgressEnded,
     runSubagentEnded,
     // Gateway hooks
     runGatewayStart,
@@ -1680,5 +1694,9 @@ export type HookRunner = ReturnType<typeof createHookRunner>;
 
 export type SubagentLifecycleHookRunner = Pick<
   HookRunner,
-  "hasHooks" | "runSubagentSpawning" | "runSubagentSpawned" | "runSubagentEnded"
+  | "hasHooks"
+  | "runSubagentSpawning"
+  | "runSubagentSpawned"
+  | "runSubagentProgressEnded"
+  | "runSubagentEnded"
 >;
