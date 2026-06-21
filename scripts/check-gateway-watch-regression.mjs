@@ -647,6 +647,7 @@ export async function runTimedWatch(options, outputDir, deps = {}) {
     let watchPid = null;
     let exit = null;
     let exitedBeforeReady = false;
+    let exitedBeforeStop = false;
     for (let attempt = 0; attempt < 50; attempt += 1) {
       if (fs.existsSync(pidFilePath)) {
         watchPid = Number(fs.readFileSync(pidFilePath, "utf8").trim());
@@ -660,6 +661,7 @@ export async function runTimedWatch(options, outputDir, deps = {}) {
       if (waitResult.type === "child-exit") {
         exit = waitResult.value;
         exitedBeforeReady = true;
+        exitedBeforeStop = true;
         break;
       }
     }
@@ -676,6 +678,7 @@ export async function runTimedWatch(options, outputDir, deps = {}) {
       } else if (readyResult.type === "child-exit") {
         exit = readyResult.value;
         exitedBeforeReady = true;
+        exitedBeforeStop = true;
       } else {
         readyBeforeWindow = readyResult.value;
       }
@@ -686,6 +689,7 @@ export async function runTimedWatch(options, outputDir, deps = {}) {
         exit = settleResult.value;
       } else if (settleResult.type === "child-exit") {
         exit = settleResult.value;
+        exitedBeforeStop = true;
       }
     }
     if (!exit) {
@@ -695,6 +699,7 @@ export async function runTimedWatch(options, outputDir, deps = {}) {
         exit = windowResult.value;
       } else if (windowResult.type === "child-exit") {
         exit = windowResult.value;
+        exitedBeforeStop = true;
       } else {
         idleCpuEndMs = watchPid ? readCpuMs(watchPid) : null;
       }
@@ -718,6 +723,7 @@ export async function runTimedWatch(options, outputDir, deps = {}) {
       timing,
       readyBeforeWindow,
       exitedBeforeReady,
+      exitedBeforeStop,
       idleCpuMs:
         idleCpuStartMs == null || idleCpuEndMs == null
           ? null
@@ -886,6 +892,11 @@ export function collectGatewayWatchFindings(params) {
   } else if (!watchResult.readyBeforeWindow) {
     failures.push("gateway:watch did not report ready before the idle CPU window");
   }
+  if (watchResult.readyBeforeWindow && watchResult.exitedBeforeStop) {
+    failures.push(
+      `gateway:watch exited before the idle CPU window completed (${formatWatchExit(watchResult.exit)})`,
+    );
+  }
   if (watchResult.timingFileMissing && !Number.isFinite(watchResult.idleCpuMs)) {
     failures.push(
       "failed to collect CPU timing from the bounded gateway:watch run; timing artifact is missing",
@@ -1034,6 +1045,7 @@ async function main() {
     totalCpuMs,
     readyBeforeWindow: watchResult.readyBeforeWindow,
     exitedBeforeReady: watchResult.exitedBeforeReady,
+    exitedBeforeStop: watchResult.exitedBeforeStop,
     cpuWarnMs: options.cpuWarnMs,
     cpuFailMs: options.cpuFailMs,
     distRuntimeFileGrowth,
