@@ -102,6 +102,17 @@ describe("emitSubagentEndedHookOnce", () => {
     ).toBe(false);
   });
 
+  it("clears progress-ended marker before replacing a completed outcome", () => {
+    const entry = createRunEntry();
+    entry.endedHookEmittedAt = 1_000;
+    entry.progressEndedHookEmittedAt = 1_100;
+
+    mod.resetSubagentRunProgressEndedHookMarker(entry);
+
+    expect(entry.endedHookEmittedAt).toBe(1_000);
+    expect(entry.progressEndedHookEmittedAt).toBeUndefined();
+  });
+
   it("records ended hook marker even when no subagent_ended hooks are registered", async () => {
     lifecycleMocks.getGlobalHookRunner.mockReturnValue({
       hasHooks: () => false,

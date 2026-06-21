@@ -493,6 +493,7 @@ describe("subagent registry steer restarts", () => {
       expect(previous?.runId).toBe("run-terminal-state-old");
       if (previous) {
         previous.endedHookEmittedAt = Date.now();
+        previous.progressEndedHookEmittedAt = Date.now();
         previous.endedReason = "subagent-complete";
         previous.endedAt = Date.now();
         previous.outcome = { status: "ok" };
@@ -504,8 +505,10 @@ describe("subagent registry steer restarts", () => {
         fallback: previous,
       });
       expect(run.endedHookEmittedAt).toBeUndefined();
+      expect(run.progressEndedHookEmittedAt).toBeUndefined();
       expect(run.endedReason).toBeUndefined();
 
+      runSubagentProgressEndedHookMock.mockClear();
       emitLifecycleEnd("run-terminal-state-new");
 
       await waitForRegistrySideEffect(() => {
@@ -513,6 +516,10 @@ describe("subagent registry steer restarts", () => {
         expect(hookCall.event.runId).toBe("run-terminal-state-new");
         expect(hookCall.ctx.runId).toBe("run-terminal-state-new");
       });
+      expect(runSubagentProgressEndedHookMock).toHaveBeenCalledWith(
+        expect.objectContaining({ runId: "run-terminal-state-new" }),
+        expect.objectContaining({ runId: "run-terminal-state-new" }),
+      );
       const lifecycleEvent = requireSessionLifecycleEventCall("terminal-state lifecycle event");
       expect(lifecycleEvent.sessionKey).toBe("agent:main:subagent:terminal-state");
       expect(lifecycleEvent.reason).toBe("subagent-status");

@@ -62,6 +62,11 @@ export function shouldUpdateRunOutcome(
   );
 }
 
+/** Clears progress-cleanup hook state before replacing a completed outcome. */
+export function resetSubagentRunProgressEndedHookMarker(entry: SubagentRunRecord): void {
+  entry.progressEndedHookEmittedAt = undefined;
+}
+
 /** Maps registry run outcome to lifecycle event outcome. */
 export function resolveLifecycleOutcomeFromRunOutcome(
   outcome: SubagentRunOutcome | undefined,

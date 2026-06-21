@@ -45,7 +45,10 @@ import {
   resolveCleanupCompletionReason,
   resolveDeferredCleanupDecision,
 } from "./subagent-registry-cleanup.js";
-import { shouldUpdateRunOutcome } from "./subagent-registry-completion.js";
+import {
+  resetSubagentRunProgressEndedHookMarker,
+  shouldUpdateRunOutcome,
+} from "./subagent-registry-completion.js";
 import {
   ANNOUNCE_COMPLETION_HARD_EXPIRY_MS,
   ANNOUNCE_EXPIRY_MS,
@@ -1178,6 +1181,7 @@ export function createSubagentRegistryLifecycleController(params: {
       endedAt,
     });
     if (shouldUpdateRunOutcome(entry.outcome, outcome)) {
+      resetSubagentRunProgressEndedHookMarker(entry);
       entry.outcome = outcome;
       mutated = true;
     }
