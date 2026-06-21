@@ -364,6 +364,7 @@ OpenClaw supports Anthropic's prompt caching feature for API-key auth.
     value. Malformed values are ignored and the bundled default is used. This
     only affects the Anthropic OAuth bearer-auth path (`sk-ant-oat...`); API-key
     auth is unaffected.
+
   </Accordion>
 </AccordionGroup>
 
