@@ -358,6 +358,33 @@ describe("skill workshop proposals", () => {
     );
   });
 
+  it("allows complete updates that intentionally remove an H1 heading", async () => {
+    const workspaceDir = await makeWorkspace();
+    const skillDir = path.join(workspaceDir, "skills", "headed-skill");
+    await writeSkill({
+      dir: skillDir,
+      name: "headed-skill",
+      description: "Has a decorative heading",
+      body: "# Headed Skill\n\nLegacy body.\n",
+    });
+    const proposal = await proposeUpdateSkill({
+      workspaceDir,
+      skillName: "headed-skill",
+      content:
+        "Use this updated skill when identity is carried by frontmatter-only prose.\n",
+    });
+
+    await expect(
+      applySkillProposal({ workspaceDir, proposalId: proposal.record.id }),
+    ).resolves.toMatchObject({ record: { id: proposal.record.id } });
+    await expect(fs.readFile(path.join(skillDir, "SKILL.md"), "utf8")).resolves.toContain(
+      "frontmatter-only prose",
+    );
+    await expect(fs.readFile(path.join(skillDir, "SKILL.md"), "utf8")).resolves.not.toContain(
+      "# Headed Skill",
+    );
+  });
+
   it.runIf(process.platform !== "win32")(
     "blocks trusted workspace skills symlink writes until workshop writes are enabled",
     async () => {
