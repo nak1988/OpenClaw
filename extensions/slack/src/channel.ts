@@ -444,6 +444,10 @@ const slackChannelOutbound: ChannelOutboundAdapter = {
       accountId,
       payload,
     }),
+  renderPresentation: async ({ payload, presentation, ctx }) => {
+    const { slackOutbound } = await loadSlackOutboundAdapterModule();
+    return slackOutbound.renderPresentation?.({ payload, presentation, ctx }) ?? null;
+  },
   sendPayload: async (ctx) => {
     const { send, threadTsValue, tokenOverride } = await resolveSlackSendContext({
       cfg: ctx.cfg,
