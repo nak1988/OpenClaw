@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { sanitizeModelSpecialTokens } from "../../../security/external-content.js";
 import { hasInterSessionUserProvenance } from "../../../sessions/input-provenance.js";
+import { isTranscriptOnlyOpenClawAssistantMessage } from "../../../shared/transcript-only-openclaw-assistant.js";
 
 const SESSION_MEMORY_TOOL_DIRECTIVE_PREFIX = String.raw`(?:(?:\|DSML\|)|(?:\uFF5CDSML\uFF5C))?`;
 const SESSION_MEMORY_TOOL_DIRECTIVE_KIND = String.raw`(?:tool_calls?|function_calls?|tool_use_error)`;
@@ -76,6 +77,11 @@ export async function getRecentSessionContent(
           const role = msg.role;
           if ((role === "user" || role === "assistant") && "content" in msg && msg.content) {
             if (role === "user" && hasInterSessionUserProvenance(msg)) {
+              continue;
+            }
+            // Skip OpenClaw delivery-mirror / gateway-injected assistant rows: they
+            // are transcript bookkeeping that duplicates the real assistant reply.
+            if (role === "assistant" && isTranscriptOnlyOpenClawAssistantMessage(msg)) {
               continue;
             }
             const text = extractTextMessageContent(msg.content);
