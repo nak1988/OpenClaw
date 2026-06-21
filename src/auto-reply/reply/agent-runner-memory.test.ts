@@ -61,6 +61,7 @@ function createReplyOperation(): TestReplyOperation {
     fail: vi.fn(),
     abortByUser: vi.fn(),
     abortForRestart: vi.fn(),
+    abortForStuckRecovery: vi.fn(),
   };
 }
 
