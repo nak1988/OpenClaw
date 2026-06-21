@@ -62,7 +62,6 @@ function notePluginVersionDrift(drift: PluginVersionDriftReport | undefined) {
   if (!drift || drift.drifts.length === 0) {
     return;
   }
-  const singleDrift = drift.drifts.length === 1 ? drift.drifts[0] : undefined;
   const lines = [
     `${drift.drifts.length} active official plugin${
       drift.drifts.length === 1 ? "" : "s"
@@ -71,13 +70,9 @@ function notePluginVersionDrift(drift: PluginVersionDriftReport | undefined) {
       const sourceLabel = entry.source === "clawhub" ? "clawhub" : "npm";
       return `- ${entry.pluginId}: ${entry.installedVersion} (${sourceLabel}) -> expected ${drift.gatewayVersion}`;
     }),
-    singleDrift
-      ? `Fix: ${formatCliCommand(
-          `openclaw plugins update ${singleDrift.pluginId}`,
-        )} && ${formatCliCommand("openclaw gateway restart")}.`
-      : `Fix: ${formatCliCommand(
-          "openclaw plugins update <plugin-id>",
-        )} for each drifted plugin, then ${formatCliCommand("openclaw gateway restart")}.`,
+    `Fix: ${formatCliCommand("openclaw plugins update --all")} && ${formatCliCommand(
+      "openclaw gateway restart",
+    )}.`,
   ];
   note(lines.join("\n"), "Plugin version drift");
 }

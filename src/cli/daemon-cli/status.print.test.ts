@@ -649,7 +649,7 @@ describe("printDaemonStatus", () => {
     );
 
     expectMockLineContains(runtime.log, "- whatsapp: 2026.5.3 (clawhub)");
-    expectMockLineContains(runtime.log, "openclaw plugins update <plugin-id>");
+    expectMockLineContains(runtime.log, "openclaw plugins update --all");
     expectMockLineContains(runtime.log, "openclaw gateway restart");
   });
 

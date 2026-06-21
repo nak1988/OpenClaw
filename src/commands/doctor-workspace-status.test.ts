@@ -198,7 +198,8 @@ describe("noteWorkspaceStatus", () => {
       const [[body]] = driftCalls;
       expect(body).toContain("1 active official plugin not on OpenClaw 2026.6.1");
       expect(body).toContain("codex: 2026.5.30-beta.1 (npm) -> expected 2026.6.1");
-      expect(body).toContain("openclaw plugins update codex");
+      expect(body).toContain("openclaw plugins update --all");
+      expect(body).not.toContain("openclaw plugins update codex");
       expect(body).toContain("openclaw gateway restart");
     } finally {
       noteSpy.mockRestore();
@@ -324,7 +325,10 @@ describe("noteWorkspaceStatus", () => {
     }
   });
 
-  const makeSkill = (skillKey: string, fields: { eligible: boolean; platformIncompatible: boolean }) =>
+  const makeSkill = (
+    skillKey: string,
+    fields: { eligible: boolean; platformIncompatible: boolean },
+  ) =>
     ({
       skillKey,
       disabled: false,
