@@ -3,12 +3,22 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { Message } from "openclaw/plugin-sdk/llm";
 import { SessionManager } from "openclaw/plugin-sdk/agent-sessions";
 import { describe, expect, it } from "vitest";
 import { makeAgentAssistantMessage } from "../test-helpers/agent-message-fixtures.js";
 import {
   rotateTranscriptAfterCompaction,
 } from "./compaction-successor-transcript.js";
+
+function isMessageWithContent(value: unknown): value is Message {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "role" in value &&
+    (value as { role: unknown }).role !== "bashExecution"
+  );
+}
 
 function makeAssistant(text: string, timestamp: number) {
   return makeAgentAssistantMessage({
@@ -17,12 +27,14 @@ function makeAssistant(text: string, timestamp: number) {
   });
 }
 
-function getMessageText(msg: { role: string; content?: unknown }): string {
+function getMessageText(msg: Message): string {
   if (typeof msg.content === "string") {
     return msg.content;
   }
   if (Array.isArray(msg.content)) {
-    return msg.content.map((b: Record<string, unknown>) => String(b.text ?? "")).join(" ");
+    return msg.content
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .join(" ");
   }
   return "";
 }
@@ -65,12 +77,15 @@ describe("prove-76729 — real behavior proof", () => {
     proof.push("Session branch entries:");
     for (const entry of manager.getBranch()) {
       if (entry.type === "message") {
-        const txt = typeof entry.message.content === "string"
-          ? entry.message.content
-          : entry.message.content?.[0]?.text ?? "";
-        proof.push(`  ${entry.message.role}[t=${entry.message.timestamp}]: ${txt}`);
+        if (isMessageWithContent(entry.message)) {
+          const msg = entry.message;
+          const txt = getMessageText(msg);
+          proof.push(`  [${msg.role}] "${txt}"`);
+        } else {
+          proof.push(`  [${entry.message.role}] (no text content)`);
+        }
       } else if (entry.type === "compaction") {
-        proof.push(`  compaction(firstKept=${entry.firstKeptEntryId?.slice(0, 8)}): ${entry.summary}`);
+        proof.push(`  compaction(firstKept=${entry.firstKeptEntryId.slice(0, 8)}): ${entry.summary}`);
       } else {
         proof.push(`  ${entry.type}`);
       }
@@ -81,8 +96,10 @@ describe("prove-76729 — real behavior proof", () => {
     for (const msg of successor.buildSessionContext().messages) {
       if (msg.role === "compactionSummary") {
         proof.push(`  [compactionSummary] summary="${msg.summary}"`);
-      } else if ("content" in msg) {
-        proof.push(`  [${msg.role}] "${getMessageText(msg as { role: string; content: unknown })}"`);
+      } else if (isMessageWithContent(msg)) {
+        proof.push(`  [${msg.role}] "${getMessageText(msg)}"`);
+      } else {
+        proof.push(`  [${msg.role}] (no text content)`);
       }
     }
 
@@ -92,8 +109,8 @@ describe("prove-76729 — real behavior proof", () => {
       if (m.role === "compactionSummary") {
         return { role: "compactionSummary", summary: m.summary, tokensBefore: m.tokensBefore };
       }
-      if ("content" in m) {
-        return { role: m.role, content: (m as { content: unknown }).content, timestamp: (m as { timestamp: number }).timestamp };
+      if (isMessageWithContent(m)) {
+        return { role: m.role, content: m.content, timestamp: m.timestamp };
       }
       return { role: m.role };
     });
@@ -101,18 +118,18 @@ describe("prove-76729 — real behavior proof", () => {
 
     const ctx = successor.buildSessionContext().messages;
     const hasAssistantPreserved = ctx.some(
-      (m) => m.role === "assistant" && "content" in m &&
-        getMessageText(m as { role: string; content: unknown }).includes("sunny"),
+      (m) => m.role === "assistant" && isMessageWithContent(m) &&
+        getMessageText(m).includes("sunny"),
     );
     const hasUserSurviving = ctx.some(
-      (m) => m.role === "user" && "content" in m &&
-        typeof (m as { content: unknown }).content === "string" &&
-        ((m as { content: string }).content).includes("tomorrow"),
+      (m) => m.role === "user" && isMessageWithContent(m) &&
+        typeof m.content === "string" &&
+        m.content.includes("tomorrow"),
     );
     const summarizedRemoved = !ctx.some(
-      (m) => m.role === "user" && "content" in m &&
-        typeof (m as { content: unknown }).content === "string" &&
-        ((m as { content: string }).content).includes("weather today"),
+      (m) => m.role === "user" && isMessageWithContent(m) &&
+        typeof m.content === "string" &&
+        m.content.includes("weather today"),
     );
 
     proof.push("");
