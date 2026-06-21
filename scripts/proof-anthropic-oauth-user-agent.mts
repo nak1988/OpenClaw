@@ -39,7 +39,7 @@ async function captureUserAgent(): Promise<string | null> {
   const realFetch = globalThis.fetch;
   let captured: string | null = null;
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
-    const headers = new Headers(init?.headers as HeadersInit | undefined);
+    const headers = new Headers(init?.headers);
     captured = headers.get("user-agent");
     // Short-circuit before any real network I/O.
     throw new Error("proof-stop: header captured");
