@@ -4,6 +4,7 @@ import type { OpenClawConfig } from "../../../config/config.js";
 import type { PluginInstallRecord } from "../../../config/types.plugins.js";
 import type { PluginManifestRecord } from "../../../plugins/manifest-registry.js";
 import * as manifestRegistry from "../../../plugins/manifest-registry.js";
+import { resolveMemoryRoleSlot } from "../../../plugins/slot-resolution.js";
 import {
   collectStalePluginConfigWarnings,
   maybeRepairStalePluginConfig,
@@ -179,7 +180,7 @@ describe("doctor stale plugin config helpers", () => {
 
     expect(result.changes).toEqual([
       "- plugins.slots: reset 4 stale plugin slots (memory: acpx -> memory-core, memory.recall: missing-recall -> memory-core, memory.capture: missing-capture -> none, contextEngine: missing-engine -> legacy)",
-      "- agents.list plugin slots: reset 2 stale plugin slots (agents.list.0.plugins.slots.memory.recall: missing-agent-recall -> memory-core, agents.list.0.plugins.slots.memory.compaction: missing-agent-compaction -> none)",
+      "- agents.list plugin slots: removed 2 stale plugin slot overrides (agents.list.0.plugins.slots.memory.recall: missing-agent-recall, agents.list.0.plugins.slots.memory.compaction: missing-agent-compaction)",
     ]);
     expect(result.config.plugins?.slots).toEqual({
       memory: "memory-core",
@@ -189,10 +190,48 @@ describe("doctor stale plugin config helpers", () => {
       contextEngine: "legacy",
     });
     expect(result.config.agents?.list?.[0]?.plugins?.slots).toEqual({
-      "memory.recall": "memory-core",
-      "memory.compaction": "none",
       "memory.capture": "none",
     });
+  });
+
+  it("removes stale per-agent memory recall overrides so agents inherit global recall", () => {
+    vi.spyOn(manifestRegistry, "loadPluginManifestRegistry").mockReturnValue({
+      plugins: [manifest("memory-lancedb"), manifest("memory-core")],
+      diagnostics: [],
+    });
+    const cfg = {
+      plugins: {
+        slots: {
+          "memory.recall": "memory-lancedb",
+        },
+      },
+      agents: {
+        list: [
+          {
+            id: "research",
+            plugins: {
+              slots: {
+                "memory.recall": "missing-agent-recall",
+              },
+            },
+          },
+        ],
+      },
+    } as OpenClawConfig;
+
+    expect(resolveMemoryRoleSlot({ cfg, role: "recall", agentId: "research" })).toBe(
+      "missing-agent-recall",
+    );
+
+    const result = maybeRepairStalePluginConfig(cfg);
+
+    expect(result.changes).toEqual([
+      "- agents.list plugin slots: removed 1 stale plugin slot override (agents.list.0.plugins.slots.memory.recall: missing-agent-recall)",
+    ]);
+    expect(result.config.agents?.list?.[0]?.plugins).toBeUndefined();
+    expect(resolveMemoryRoleSlot({ cfg: result.config, role: "recall", agentId: "research" })).toBe(
+      "memory-lancedb",
+    );
   });
 
   it("does not report slot defaults or none as stale plugin refs", () => {

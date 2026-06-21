@@ -187,6 +187,29 @@ export function resetPluginSlotReferences<
   return { slots: next ?? slots, changed: resetKeys.length > 0, resetKeys };
 }
 
+function removeAgentMemoryPluginSlotReferences<
+  T extends Partial<Record<PluginSlotKey, string | undefined>>,
+>(slots: T | undefined, pluginId: string): { slots: T | undefined; changed: boolean } {
+  if (!slots) {
+    return { slots, changed: false };
+  }
+  let next: T | undefined;
+  for (const slotKey of MEMORY_PLUGIN_SLOT_KEYS) {
+    if (slots[slotKey] !== pluginId) {
+      continue;
+    }
+    next ??= { ...slots };
+    delete next[slotKey];
+  }
+  if (!next) {
+    return { slots, changed: false };
+  }
+  return {
+    slots: Object.keys(next).length > 0 ? next : undefined,
+    changed: true,
+  };
+}
+
 export function resetAgentMemoryPluginSlotReferences(
   agents: OpenClawConfig["agents"],
   pluginId: string,
@@ -198,21 +221,24 @@ export function resetAgentMemoryPluginSlotReferences(
 
   let nextAgentList: typeof agentList | undefined;
   for (const [agentIndex, agent] of agentList.entries()) {
-    const reset = resetPluginSlotReferences(
-      agent?.plugins?.slots,
-      pluginId,
-      MEMORY_PLUGIN_SLOT_KEYS,
-    );
+    const reset = removeAgentMemoryPluginSlotReferences(agent?.plugins?.slots, pluginId);
     if (!reset.changed) {
       continue;
     }
     nextAgentList ??= [...agentList];
+    const plugins =
+      agent.plugins && (reset.slots || Object.keys(agent.plugins).some((key) => key !== "slots"))
+        ? {
+            ...agent.plugins,
+            slots: reset.slots,
+          }
+        : undefined;
+    if (plugins?.slots === undefined) {
+      delete plugins?.slots;
+    }
     nextAgentList[agentIndex] = {
       ...agent,
-      plugins: {
-        ...agent.plugins,
-        slots: reset.slots,
-      },
+      plugins,
     };
   }
 

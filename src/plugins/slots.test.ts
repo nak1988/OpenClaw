@@ -1,11 +1,13 @@
 /** Tests plugin slot normalization and exclusive slot selection behavior. */
 import { describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
+import { resolveMemoryRoleSlot } from "./slot-resolution.js";
 import {
   applyExclusiveSlotSelection,
   hasKind,
   kindsEqual,
   normalizeKinds,
+  resetAgentMemoryPluginSlotReferences,
   slotKeysForPluginKind,
 } from "./slots.js";
 import type { PluginKind } from "./types.js";
@@ -552,6 +554,42 @@ describe("slotKeysForPluginKind", () => {
       "memory.recall",
       "contextEngine",
     ]);
+  });
+});
+
+describe("resetAgentMemoryPluginSlotReferences", () => {
+  it("removes stale per-agent memory overrides so global memory recall is inherited", () => {
+    const cfg = {
+      plugins: {
+        slots: {
+          "memory.recall": "memory-lancedb",
+        },
+      },
+      agents: {
+        list: [
+          {
+            id: "research",
+            plugins: {
+              slots: {
+                "memory.recall": "missing-agent-recall",
+                "memory.compaction": "other-memory",
+              },
+            },
+          },
+        ],
+      },
+    } as OpenClawConfig;
+
+    const result = resetAgentMemoryPluginSlotReferences(cfg.agents, "missing-agent-recall");
+    const nextConfig = { ...cfg, agents: result.agents };
+
+    expect(result.changed).toBe(true);
+    expect(nextConfig.agents?.list?.[0]?.plugins?.slots).toEqual({
+      "memory.compaction": "other-memory",
+    });
+    expect(resolveMemoryRoleSlot({ cfg: nextConfig, role: "recall", agentId: "research" })).toBe(
+      "memory-lancedb",
+    );
   });
 });
 

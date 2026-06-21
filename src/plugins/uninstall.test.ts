@@ -7,6 +7,7 @@ import type { OpenClawConfig } from "../config/config.js";
 import { toRepoRelativePath } from "../test-utils/repo-files.js";
 import { resolvePluginNpmProjectDir } from "./install-paths.js";
 import { resolvePluginInstallDir } from "./install.js";
+import { resolveMemoryRoleSlot } from "./slot-resolution.js";
 import {
   cleanupTrackedTempDirsAsync,
   makeTrackedTempDirAsync,
@@ -493,13 +494,13 @@ describe("removePluginFromConfig", () => {
     expect(actions.contextEngineSlot).toBe(true);
   });
 
-  it("clears per-agent memory role slots when uninstalling selected plugin", () => {
+  it("removes per-agent memory role overrides when uninstalling selected plugin", () => {
     const config = createPluginConfig({
       entries: {
         "agent-memory": { enabled: true },
       },
       slots: {
-        "memory.recall": "memory-core",
+        "memory.recall": "memory-lancedb",
       },
       agents: {
         list: [
@@ -519,12 +520,13 @@ describe("removePluginFromConfig", () => {
 
     const { config: result, actions } = removePluginFromConfig(config, "agent-memory");
 
-    expect(result.plugins?.slots).toEqual({ "memory.recall": "memory-core" });
+    expect(result.plugins?.slots).toEqual({ "memory.recall": "memory-lancedb" });
     expect(result.agents?.list?.[0]?.plugins?.slots).toEqual({
-      "memory.recall": "memory-core",
-      "memory.compaction": "none",
       "memory.capture": "other-memory",
     });
+    expect(resolveMemoryRoleSlot({ cfg: result, role: "recall", agentId: "research" })).toBe(
+      "memory-lancedb",
+    );
     expect(actions.memorySlot).toBe(true);
   });
 

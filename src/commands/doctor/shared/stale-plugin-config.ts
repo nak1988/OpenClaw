@@ -447,11 +447,19 @@ export function maybeRepairStalePluginConfig(
     );
     if (agentSlotHits.length > 0 && Array.isArray(next.agents?.list)) {
       for (const hit of agentSlotHits) {
-        const agentSlots = asObjectRecord(next.agents.list[hit.agentIndex]?.plugins?.slots);
+        const agent = next.agents.list[hit.agentIndex];
+        const agentPlugins = asObjectRecord(agent?.plugins);
+        const agentSlots = asObjectRecord(agentPlugins?.slots);
         if (!agentSlots) {
           continue;
         }
-        agentSlots[hit.slotKey] = defaultSlotIdForKey(hit.slotKey);
+        delete agentSlots[hit.slotKey];
+        if (Object.keys(agentSlots).length === 0 && agentPlugins) {
+          delete agentPlugins.slots;
+        }
+        if (agentPlugins && Object.keys(agentPlugins).length === 0 && agent) {
+          delete agent.plugins;
+        }
       }
     }
   }
@@ -486,7 +494,7 @@ export function maybeRepairStalePluginConfig(
   const agentSlotHits = slotHits.filter((hit) => hit.agentIndex !== undefined);
   if (agentSlotHits.length > 0) {
     changes.push(
-      `- agents.list plugin slots: reset ${agentSlotHits.length} stale plugin slot${agentSlotHits.length === 1 ? "" : "s"} (${agentSlotHits.map((hit) => `${hit.pathLabel}: ${hit.pluginId} -> ${defaultSlotIdForKey(hit.slotKey)}`).join(", ")})`,
+      `- agents.list plugin slots: removed ${agentSlotHits.length} stale plugin slot override${agentSlotHits.length === 1 ? "" : "s"} (${agentSlotHits.map((hit) => `${hit.pathLabel}: ${hit.pluginId}`).join(", ")})`,
     );
   }
   if (channelIds.length > 0) {
