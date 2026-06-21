@@ -1,11 +1,17 @@
 {
-  "fallbackKeys": [],
-  "generatedAt": "2026-06-17T14:13:19.808Z",
+  "fallbackKeys": [
+    "skillWorkshop.modeSwitcher.board",
+    "skillWorkshop.modeSwitcher.boardTitle",
+    "skillWorkshop.modeSwitcher.label",
+    "skillWorkshop.modeSwitcher.today",
+    "skillWorkshop.modeSwitcher.todayTitle"
+  ],
+  "generatedAt": "2026-06-17T15:36:48.441Z",
   "locale": "pt-BR",
   "model": "claude-opus-4-8",
   "provider": "anthropic",
-  "sourceHash": "8b52ddcb7666a709aa96ea2622a9040a0b4097ffd6d3144ed634715a0d4ac63e",
-  "totalKeys": 1413,
+  "sourceHash": "e1f6c5f124467334413ce89141965cf20a5843bc9721300503a353668edc7a35",
+  "totalKeys": 1418,
   "translatedKeys": 1413,
   "workflow": 1
 }
