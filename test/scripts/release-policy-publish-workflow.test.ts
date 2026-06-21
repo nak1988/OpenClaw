@@ -171,7 +171,7 @@ describe("OpenClaw release publish policy workflow", () => {
     expect(dispatch.run?.slice(writerIndex)).not.toMatch(/jq[^\n]*releasePublishRunId/);
 
     const upload = step("publish", "Upload postpublish evidence");
-    expect(upload.if).toBe("${{ success() }}");
+    expect(upload.if).toBe("${{ inputs.publish_openclaw_npm && success() }}");
     expect(upload.with?.path).toBe(
       "${{ runner.temp }}/openclaw-release-postpublish-evidence/release-postpublish-evidence.json",
     );
