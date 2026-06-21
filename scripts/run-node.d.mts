@@ -57,4 +57,5 @@ export function runNodeMain(params?: {
     env?: Record<string, string | undefined>;
   }) => void | Promise<void>;
   platform?: NodeJS.Platform;
+  signalProcess?: (pid: number, signal?: string | number) => boolean;
 }): Promise<number>;
