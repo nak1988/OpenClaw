@@ -4,10 +4,7 @@
  * Watches recent tool history for repeated no-progress patterns and circuit-breaker thresholds.
  */
 import { createHash } from "node:crypto";
-import {
-  normalizeNullableString as nonEmptyStringField,
-  normalizeOptionalString as normalizeRunId,
-} from "@openclaw/normalization-core/string-coerce";
+import { normalizeOptionalString as normalizeRunId } from "@openclaw/normalization-core/string-coerce";
 import type { ToolLoopDetectionConfig } from "../config/types.tools.js";
 import type { SessionState, ToolCallRecord } from "../logging/diagnostic-session-state.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
@@ -197,7 +194,7 @@ function stringField(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function hashExecToolOutcome(details: Record<string, unknown>, text: string): string | undefined {
+function hashExecToolOutcome(details: Record<string, unknown>): string | undefined {
   const status = stringField(details.status);
   if (!status) {
     return undefined;
@@ -211,11 +208,14 @@ function hashExecToolOutcome(details: Record<string, unknown>, text: string): st
   }
 
   if (status === "completed" || status === "failed") {
+    // #93917: Do not include output text in the hash — exec output often
+    // carries volatile noise (timestamps, PIDs, connection-refused-at-${time})
+    // that defeats no-progress detection. Identical (command, exitCode, timedOut)
+    // across consecutive calls is sufficient to signal a stuck exec loop.
     return digestStable({
       status,
       exitCode: typeof details.exitCode === "number" ? details.exitCode : null,
       timedOut: details.timedOut === true,
-      output: nonEmptyStringField(details.aggregated) ?? text,
     });
   }
 
@@ -346,7 +346,7 @@ function hashToolOutcome(
     return { resultHash: undefined };
   }
   if (toolName === "exec") {
-    const execHash = hashExecToolOutcome(details, text);
+    const execHash = hashExecToolOutcome(details);
     if (execHash) {
       return { resultHash: execHash };
     }
