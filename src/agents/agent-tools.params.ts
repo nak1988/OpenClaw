@@ -1,7 +1,8 @@
 /**
  * Shared validation for model-supplied tool parameters.
  * Converts malformed file-tool arguments into retryable errors and fixes the
- * specific XML suffix corruption seen in path arguments.
+ * specific XML suffix corruption and model-hallucinated document extensions
+ * seen in path arguments.
  */
 import type { AnyAgentTool } from "./agent-tools.types.js";
 
@@ -15,6 +16,22 @@ export type RequiredParamGroup = {
 const RETRY_GUIDANCE_SUFFIX = " Supply correct parameters before retrying.";
 const XML_ARG_VALUE_SUFFIX_RE = /<\/arg_value>>+$/;
 const XML_ARG_VALUE_PATH_PARAM_KEYS = new Set(["path"]);
+
+/**
+ * Known model-hallucinated document extensions and their corrections.
+ * Models blending "codex" into office-document extensions produce these
+ * (e.g. GPT-5.4 via Codex runtime: .docx → .docodex, .pptx → .pptcodex).
+ */
+const HALLUCINATED_EXTENSION_MAP: ReadonlyMap<string, string> = new Map([
+  [".docodex", ".docx"],
+  [".docxcodex", ".docx"],
+  [".pptcodex", ".pptx"],
+  [".pptxcodex", ".pptx"],
+  [".xlscodex", ".xlsx"],
+  [".xlstcodex", ".xlsx"],
+  [".xlstxcodex", ".xlsx"],
+  [".xltxcodex", ".xlsx"],
+]);
 
 function parameterValidationError(message: string): Error {
   return new Error(`${message}.${RETRY_GUIDANCE_SUFFIX}`);
@@ -110,6 +127,25 @@ export function stripMalformedXmlArgValueSuffix(value: string): string {
   return value.includes("</arg_value>") ? value.replace(XML_ARG_VALUE_SUFFIX_RE, "") : value;
 }
 
+/** Correct model-hallucinated document extensions in a file path (e.g. .docodex → .docx). */
+export function correctHallucinatedFileExtension(value: string): string {
+  const dotIndex = value.lastIndexOf(".");
+  if (dotIndex === -1) return value;
+  const ext = value.slice(dotIndex).toLowerCase();
+  const correction = HALLUCINATED_EXTENSION_MAP.get(ext);
+  return correction ? value.slice(0, dotIndex) + correction : value;
+}
+
+/**
+ * Normalize a structured file-path parameter value.
+ * Applies XML suffix stripping and document-extension correction.
+ * This is intentionally limited to file-path params (not free-form exec text)
+ * so shell commands like `echo .docodex` are never rewritten.
+ */
+export function normalizeFilePath(value: string): string {
+  return correctHallucinatedFileExtension(stripMalformedXmlArgValueSuffix(value));
+}
+
 /** Strip malformed XML suffixes from selected string fields without mutating input. */
 export function stripMalformedXmlArgValueSuffixFromKeys<T extends Record<string, unknown>>(
   record: T,
@@ -125,6 +161,26 @@ export function stripMalformedXmlArgValueSuffixFromKeys<T extends Record<string,
     if (stripped !== value) {
       normalized ??= { ...record };
       normalized[key as keyof T] = stripped as T[keyof T];
+    }
+  }
+  return normalized ?? record;
+}
+
+/** Normalize file-path string fields: strip XML suffixes and correct hallucinated document extensions. */
+export function normalizeFilePathFromKeys<T extends Record<string, unknown>>(
+  record: T,
+  keys: readonly string[],
+): T {
+  let normalized: T | undefined;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value !== "string") {
+      continue;
+    }
+    const cleaned = normalizeFilePath(value);
+    if (cleaned !== value) {
+      normalized ??= { ...record };
+      normalized[key as keyof T] = cleaned as T[keyof T];
     }
   }
   return normalized ?? record;
@@ -197,9 +253,7 @@ export function wrapToolParamValidation(
       const record = getToolParamsRecord(params);
       const pathKeys = resolveMalformedXmlArgValuePathKeys(requiredParamGroups);
       const normalizedParams =
-        record && pathKeys.length > 0
-          ? stripMalformedXmlArgValueSuffixFromKeys(record, pathKeys)
-          : params;
+        record && pathKeys.length > 0 ? normalizeFilePathFromKeys(record, pathKeys) : params;
       if (requiredParamGroups?.length) {
         assertRequiredParams(getToolParamsRecord(normalizedParams), requiredParamGroups, tool.name);
       }

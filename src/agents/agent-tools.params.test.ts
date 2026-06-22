@@ -6,8 +6,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
   assertRequiredParams,
   REQUIRED_PARAM_GROUPS,
+  correctHallucinatedFileExtension,
   getToolParamsRecord,
+  normalizeFilePath,
   stripMalformedXmlArgValueSuffix,
+  stripMalformedXmlArgValueSuffixFromKeys,
   wrapToolParamValidation,
 } from "./agent-tools.params.js";
 
@@ -252,5 +255,93 @@ describe("assertRequiredParams", () => {
         "write",
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("correctHallucinatedFileExtension", () => {
+  it("corrects .docodex to .docx", () => {
+    expect(correctHallucinatedFileExtension("report.docodex")).toBe("report.docx");
+  });
+
+  it("corrects .docxcodex to .docx", () => {
+    expect(correctHallucinatedFileExtension("notes.docxcodex")).toBe("notes.docx");
+  });
+
+  it("corrects .pptcodex to .pptx", () => {
+    expect(correctHallucinatedFileExtension("slides.pptcodex")).toBe("slides.pptx");
+  });
+
+  it("corrects .xlscodex to .xlsx", () => {
+    expect(correctHallucinatedFileExtension("data.xlscodex")).toBe("data.xlsx");
+  });
+
+  it("corrects hallucinated extension in a path with directory prefix", () => {
+    expect(correctHallucinatedFileExtension("/home/user/docs/report.docodex")).toBe(
+      "/home/user/docs/report.docx",
+    );
+  });
+
+  it("handles case-insensitive extension matching", () => {
+    expect(correctHallucinatedFileExtension("REPORT.DOCODEX")).toBe("REPORT.docx");
+  });
+
+  it("leaves normal .docx path unchanged", () => {
+    expect(correctHallucinatedFileExtension("report.docx")).toBe("report.docx");
+  });
+
+  it("leaves normal .pptx path unchanged", () => {
+    expect(correctHallucinatedFileExtension("slides.pptx")).toBe("slides.pptx");
+  });
+
+  it("leaves normal .xlsx path unchanged", () => {
+    expect(correctHallucinatedFileExtension("data.xlsx")).toBe("data.xlsx");
+  });
+
+  it("leaves unrelated file extensions unchanged", () => {
+    expect(correctHallucinatedFileExtension("script.ts")).toBe("script.ts");
+    expect(correctHallucinatedFileExtension("main.go")).toBe("main.go");
+    expect(correctHallucinatedFileExtension("index.html")).toBe("index.html");
+    expect(correctHallucinatedFileExtension("image.png")).toBe("image.png");
+  });
+
+  it("leaves empty string unchanged", () => {
+    expect(correctHallucinatedFileExtension("")).toBe("");
+  });
+
+  it("leaves string without extension unchanged", () => {
+    expect(correctHallucinatedFileExtension("Makefile")).toBe("Makefile");
+  });
+});
+
+describe("normalizeFilePath", () => {
+  it("chains XML suffix strip and extension correction", () => {
+    expect(normalizeFilePath("report.docodex</arg_value>>")).toBe("report.docx");
+  });
+
+  it("corrects hallucinated extension without XML suffix", () => {
+    expect(normalizeFilePath("report.docodex")).toBe("report.docx");
+  });
+
+  it("strips XML suffix without hallucinated extension", () => {
+    expect(normalizeFilePath("echo test</arg_value>>")).toBe("echo test");
+  });
+
+  it("leaves normal file path unchanged", () => {
+    expect(normalizeFilePath("/home/user/report.docx")).toBe("/home/user/report.docx");
+  });
+});
+
+describe("extension correction is NOT applied to exec params (regression)", () => {
+  it("stripMalformedXmlArgValueSuffixFromKeys does NOT correct extensions", () => {
+    // Exec tools (bash-tools.exec.ts) use this function for command/workdir
+    // parameters. It must only strip XML suffixes, never rewrite extensions.
+    // normalizeFilePathFromKeys is the separate helper that DOES correct extensions.
+    const record = {
+      command: "echo .docodex > report.txt",
+      workdir: "/tmp",
+    };
+    const result = stripMalformedXmlArgValueSuffixFromKeys(record, ["command", "workdir"]);
+    expect(result.command).toBe("echo .docodex > report.txt");
+    expect(result.workdir).toBe("/tmp");
   });
 });
