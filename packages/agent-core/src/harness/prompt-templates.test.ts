@@ -1,10 +1,9 @@
-// Agent Core tests cover prompt templates behavior.
 import { describe, expect, it } from "vitest";
 import {
   formatPromptTemplateInvocation,
   parseCommandArgs,
   substituteArgs,
-} from "./prompt-templates.js";
+} from "./prompt-template-arguments.js";
 
 describe("prompt template argument substitution", () => {
   it("parses quoted and multiline arguments", () => {

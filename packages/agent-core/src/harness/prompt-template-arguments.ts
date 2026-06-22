@@ -1,3 +1,5 @@
+import type { PromptTemplate } from "./types.js";
+
 function isWordCharacter(char: string | undefined): boolean {
   return char !== undefined && /[\p{L}\p{N}_]/u.test(char);
 }
@@ -221,4 +223,12 @@ export function substituteArgs(content: string, args: string[]): string {
   result = result.replace(/\$ARGUMENTS/g, allArgs);
   result = result.replace(/\$@/g, allArgs);
   return result;
+}
+
+/** Format a prompt template invocation using command-style argument substitution. */
+export function formatPromptTemplateInvocation(
+  template: PromptTemplate,
+  args: string[] = [],
+): string {
+  return substituteArgs(template.content, args);
 }
