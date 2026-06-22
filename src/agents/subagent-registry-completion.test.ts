@@ -9,7 +9,7 @@ import type { SubagentRunRecord } from "./subagent-registry.types.js";
 const lifecycleMocks = vi.hoisted(() => ({
   getGlobalHookRunner: vi.fn(),
   getChannelPlugin: vi.fn(),
-  handleProgressEnded: vi.fn(async () => {}),
+  handleProgressEnded: vi.fn<(params?: unknown) => Promise<boolean | void>>(async () => {}),
   runSubagentEnded: vi.fn(async () => {}),
 }));
 
