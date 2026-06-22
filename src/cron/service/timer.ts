@@ -1004,6 +1004,7 @@ function applyOutcomeToStoredJob(state: CronServiceState, result: TimedCronRunOu
     startedAt: result.startedAt,
     endedAt: result.endedAt,
   });
+  state.pendingCatchupDeferralJobIds.delete(job.id);
 
   emitJobFinished(state, job, result, result.startedAt);
 
@@ -1850,6 +1851,11 @@ async function applyStartupCatchupOutcomes(
           }
           job.state.nextRunAtMs = baseNow + offset;
           offset += staggerMs;
+        }
+        // Record deferred ids so every maintenance recompute path exempts them
+        // from future-slot repair until the staggered slot fires.
+        for (const deferred of plan.deferredJobs) {
+          state.pendingCatchupDeferralJobIds.add(deferred.jobId);
         }
       }
 
