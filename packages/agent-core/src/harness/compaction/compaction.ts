@@ -763,8 +763,17 @@ export async function compact(
   // to summarize. Compacting on a transcript that only contains metadata
   // (session creation, model changes, etc.) produces meaningless summaries
   // and can waste model calls or trigger downstream fence checks.
-  const hasUserMessage = messagesToSummarize.some((msg) => msg.role === "user");
-  if (!hasUserMessage && !isSplitTurn) {
+  const hasRealConversation = messagesToSummarize.some((msg) => {
+    const role = (msg as { role?: string }).role;
+    return (
+      role === "user" ||
+      role === "assistant" ||
+      role === "custom" ||
+      role === "bashExecution" ||
+      role === "branchSummary"
+    );
+  });
+  if (!hasRealConversation && !isSplitTurn) {
     return ok({
       summary: previousSummary ?? "No prior history.",
       firstKeptEntryId,

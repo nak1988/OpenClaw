@@ -1017,12 +1017,6 @@ function pruneOwnedSessionFileWriteHistory(
   history.writes = history.writes.filter((write) => write.generation > oldestFenceGeneration);
 }
 
-export function recordPostCompactionSessionFileWrite(sessionFile: string): void {
-  const sessionFileKey = resolveSessionFileFenceKey(sessionFile);
-  const fingerprint = readSessionFileFingerprintSync(sessionFile);
-  recordOwnedSessionFileWrite(sessionFileKey, fingerprint);
-}
-
 function recordOwnedSessionFileWrite(
   sessionFileKey: string,
   fingerprint: SessionFileFingerprint,
