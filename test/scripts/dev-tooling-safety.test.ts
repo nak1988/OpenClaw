@@ -21,8 +21,13 @@ import {
   redactHomePath,
   redactJsonValueForDevToolLog,
 } from "../../scripts/lib/dev-tooling-safety.ts";
+import { resolveWindowsTaskkillPath } from "../../scripts/lib/windows-taskkill.mjs";
 
 const tempDirs: string[] = [];
+
+function expectedTaskkillPath(): string {
+  return resolveWindowsTaskkillPath();
+}
 
 async function waitForCondition(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
   const started = Date.now();
@@ -44,6 +49,31 @@ function isProcessAlive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+async function writeFakePromptCli(root: string, descendantPidPath: string): Promise<string> {
+  const fakeCli = path.join(root, "fake-prompt-cli.mjs");
+  const descendantScript = [
+    "process.on('SIGINT', () => {});",
+    "process.on('SIGTERM', () => {});",
+    "setInterval(() => {}, 1000);",
+  ].join("");
+  await fs.writeFile(
+    fakeCli,
+    [
+      "#!/usr/bin/env node",
+      "import childProcess from 'node:child_process';",
+      "import fs from 'node:fs';",
+      "const descendant = childProcess.spawn(process.execPath, [",
+      "  '--input-type=module',",
+      `  '--eval', ${JSON.stringify(descendantScript)},`,
+      "], { stdio: 'ignore' });",
+      `fs.writeFileSync(${JSON.stringify(descendantPidPath)}, String(descendant.pid));`,
+      "setInterval(() => {}, 1000);",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return fakeCli;
 }
 
 async function waitForChildExit(
@@ -160,6 +190,11 @@ describe("script-specific dev tooling hardening", () => {
     expect(() => discordSmokeTesting.parseArgs(["--channel", "--json"])).toThrow(
       "--channel requires a value",
     );
+    for (const flag of ["--channel", "--token", "--timeout-ms", "--state-dir"]) {
+      expect(() => discordSmokeTesting.parseArgs([flag, "-h"])).toThrow(
+        `${flag} requires a value`,
+      );
+    }
   });
 
   it("redacts Discord webhook tokens from API paths", () => {
@@ -321,6 +356,14 @@ describe("script-specific dev tooling hardening", () => {
     expect(result.stdout).toBe("");
   });
 
+  it("rejects short flags as TUI PTY watch option values", () => {
+    for (const flag of ["--mode", "--mirror-path"]) {
+      expect(() => tuiPtyWatchTesting.parseOptions([flag, "-h"])).toThrow(
+        `${flag} requires a value`,
+      );
+    }
+  });
+
   it("keeps TUI PTY watch vitest args behind the separator", () => {
     expect(tuiPtyWatchTesting.parseOptions(["--mode", "all", "--", "--help"])).toMatchObject({
       mode: "all",
@@ -442,6 +485,59 @@ describe("script-specific dev tooling hardening", () => {
       }
     },
   );
+
+  it("signals Windows TUI PTY watch process trees with taskkill", () => {
+    const childKill = vi.fn(() => true);
+    const runTaskkill = vi.fn(() => ({ error: undefined, status: 0 }));
+
+    tuiPtyWatchTesting.signalChildProcessTree({ pid: 123, kill: childKill }, "SIGTERM", {
+      platform: "win32",
+      runTaskkill,
+    });
+    expect(runTaskkill).toHaveBeenNthCalledWith(1, expectedTaskkillPath(), ["/PID", "123", "/T"], {
+      stdio: "ignore",
+    });
+
+    tuiPtyWatchTesting.signalChildProcessTree({ pid: 123, kill: childKill }, "SIGKILL", {
+      platform: "win32",
+      runTaskkill,
+    });
+    expect(runTaskkill).toHaveBeenNthCalledWith(
+      2,
+      expectedTaskkillPath(),
+      ["/PID", "123", "/T", "/F"],
+      {
+        stdio: "ignore",
+      },
+    );
+    expect(childKill).not.toHaveBeenCalled();
+  });
+
+  it("force-kills Windows TUI PTY watch process trees when graceful taskkill fails", () => {
+    const childKill = vi.fn(() => true);
+    const runTaskkill = vi
+      .fn()
+      .mockReturnValueOnce({ error: undefined, status: 1 })
+      .mockReturnValueOnce({ error: undefined, status: 0 });
+
+    tuiPtyWatchTesting.signalChildProcessTree({ pid: 123, kill: childKill }, "SIGTERM", {
+      platform: "win32",
+      runTaskkill,
+    });
+
+    expect(runTaskkill).toHaveBeenNthCalledWith(1, expectedTaskkillPath(), ["/PID", "123", "/T"], {
+      stdio: "ignore",
+    });
+    expect(runTaskkill).toHaveBeenNthCalledWith(
+      2,
+      expectedTaskkillPath(),
+      ["/PID", "123", "/T", "/F"],
+      {
+        stdio: "ignore",
+      },
+    );
+    expect(childKill).not.toHaveBeenCalled();
+  });
 
   it("aborts stalled OpenAI realtime smoke fetches at the request timeout", async () => {
     let signal: AbortSignal | undefined;
@@ -645,6 +741,94 @@ describe("script-specific dev tooling hardening", () => {
     await expect(fs.stat(keepRoot)).resolves.toBeTruthy();
     await fs.rm(keepRoot, { force: true, recursive: true });
   });
+
+  it.runIf(process.platform !== "win32")(
+    "cleans Anthropic direct prompt descendants after timeout",
+    async () => {
+      const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-direct-prompt-tree-"));
+      tempDirs.push(tempRoot);
+      const descendantPidPath = path.join(tempRoot, "descendant.pid");
+      let descendantPid = 0;
+      const fakeClaudeBin = await writeFakePromptCli(tempRoot, descendantPidPath);
+      const probe = spawn(
+        process.execPath,
+        ["--import", "tsx", "scripts/anthropic-prompt-probe.ts"],
+        {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            CLAUDE_BIN: fakeClaudeBin,
+            OPENCLAW_PROMPT_TEXT: "timeout cleanup proof",
+            OPENCLAW_PROMPT_TIMEOUT_MS: "1000",
+            OPENCLAW_PROMPT_TRANSPORT: "direct",
+          },
+          stdio: "ignore",
+        },
+      );
+
+      try {
+        await waitForCondition(() => existsSync(descendantPidPath));
+        descendantPid = Number.parseInt(await fs.readFile(descendantPidPath, "utf8"), 10);
+        expect(Number.isInteger(descendantPid)).toBe(true);
+        expect(isProcessAlive(descendantPid)).toBe(true);
+
+        await expect(waitForChildExit(probe)).resolves.toEqual({ status: 0, signal: null });
+        await waitForCondition(() => !isProcessAlive(descendantPid));
+      } finally {
+        if (probe.pid && isProcessAlive(probe.pid)) {
+          process.kill(probe.pid, "SIGKILL");
+        }
+        if (descendantPid && isProcessAlive(descendantPid)) {
+          process.kill(descendantPid, "SIGKILL");
+        }
+      }
+    },
+  );
+
+  it.runIf(process.platform !== "win32")(
+    "cleans Anthropic direct prompt descendants on parent signal",
+    async () => {
+      const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-direct-parent-signal-"));
+      tempDirs.push(tempRoot);
+      const descendantPidPath = path.join(tempRoot, "descendant.pid");
+      let descendantPid = 0;
+      const fakeClaudeBin = await writeFakePromptCli(tempRoot, descendantPidPath);
+      const probe = spawn(
+        process.execPath,
+        ["--import", "tsx", "scripts/anthropic-prompt-probe.ts"],
+        {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            CLAUDE_BIN: fakeClaudeBin,
+            OPENCLAW_PROMPT_TEXT: "parent signal cleanup proof",
+            OPENCLAW_PROMPT_TIMEOUT_MS: "10000",
+            OPENCLAW_PROMPT_TRANSPORT: "direct",
+          },
+          stdio: "ignore",
+        },
+      );
+
+      try {
+        await waitForCondition(() => existsSync(descendantPidPath));
+        descendantPid = Number.parseInt(await fs.readFile(descendantPidPath, "utf8"), 10);
+        expect(Number.isInteger(descendantPid)).toBe(true);
+        expect(isProcessAlive(descendantPid)).toBe(true);
+
+        const probeExit = waitForChildExit(probe);
+        process.kill(probe.pid!, "SIGTERM");
+        await expect(probeExit).resolves.toEqual({ status: 143, signal: null });
+        await waitForCondition(() => !isProcessAlive(descendantPid));
+      } finally {
+        if (probe.pid && isProcessAlive(probe.pid)) {
+          process.kill(probe.pid, "SIGKILL");
+        }
+        if (descendantPid && isProcessAlive(descendantPid)) {
+          process.kill(descendantPid, "SIGKILL");
+        }
+      }
+    },
+  );
 
   it("waits for the Anthropic prompt gateway child after SIGKILL cleanup", async () => {
     const events = new EventEmitter();
