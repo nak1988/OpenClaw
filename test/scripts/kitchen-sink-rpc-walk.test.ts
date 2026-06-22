@@ -1,4 +1,5 @@
 // Kitchen Sink Rpc Walk tests cover kitchen sink rpc walk script behavior.
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs, {
@@ -38,18 +39,24 @@ import {
   findErrorLogFindings,
   findDistCallGatewayModuleFiles,
   hasChildExited,
+  MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS,
   listKitchenSinkToolInvokeNames,
   listKitchenSinkAuthorizationRpcProbeNames,
   listKitchenSinkReadOnlyRpcProbeNames,
   makeEnv,
+  parseJsonOutput,
   parseGatewayCliRequestFailure,
   readPositiveInt,
+  readPositiveTimerMs,
   readBoundedResponseText,
+  resolveKitchenSinkRpcConfig,
   resolveKitchenSinkRpcPort,
   runCommand,
   sampleProcess,
   sampleWindowsProcessByPort,
   shouldPrintHelp,
+  signalGateway,
+  signalProcessGroup,
   stopGateway,
   summarizeProcessSamples,
   tailFile,
@@ -58,9 +65,26 @@ import {
   validateCliArgs,
   waitForGatewayReady,
 } from "../../scripts/e2e/kitchen-sink-rpc-walk.mjs";
+import {
+  resolveWindowsPowerShellPath,
+  resolveWindowsSystem32Path,
+  resolveWindowsTaskkillPath,
+} from "../../scripts/lib/windows-taskkill.mjs";
 import { cleanupTempDirs, makeTempDir } from "../helpers/temp-dir.js";
 
 const posixIt = process.platform === "win32" ? it.skip : it;
+
+function expectedTaskkillPath(): string {
+  return resolveWindowsTaskkillPath();
+}
+
+function expectedWindowsSystem32Path(executableName: string): string {
+  return resolveWindowsSystem32Path(executableName);
+}
+
+function expectedPowerShellPath(): string {
+  return resolveWindowsPowerShellPath();
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -148,6 +172,33 @@ describe("kitchen-sink RPC isolated state", () => {
     expect(() => readPositiveInt("0", 60_000, "OPENCLAW_KITCHEN_SINK_RPC_PORT")).toThrow(
       'OPENCLAW_KITCHEN_SINK_RPC_PORT must be a positive integer. Got: "0"',
     );
+  });
+
+  it("clamps timer env values before they reach Node timers", () => {
+    expect(readPositiveTimerMs(String(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS + 1), 60_000)).toBe(
+      MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS,
+    );
+
+    const config = resolveKitchenSinkRpcConfig({
+      OPENCLAW_KITCHEN_SINK_RPC_CALL_MS: String(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS + 1),
+      OPENCLAW_KITCHEN_SINK_RPC_COMMAND_MS: String(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS + 1),
+      OPENCLAW_KITCHEN_SINK_RPC_FETCH_MS: String(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS + 1),
+      OPENCLAW_KITCHEN_SINK_RPC_INSTALL_MS: String(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS + 1),
+      OPENCLAW_KITCHEN_SINK_RPC_READY_MS: String(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS + 1),
+    });
+
+    expect(config.rpcTimeoutMs).toBe(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS);
+    expect(config.commandTimeoutMs).toBe(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS);
+    expect(config.fetchTimeoutMs).toBe(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS);
+    expect(config.installTimeoutMs).toBe(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS);
+    expect(config.readyTimeoutMs).toBe(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS);
+    expect(
+      createRpcCliRunOptions("kitchen_sink_text", {
+        env: {
+          OPENCLAW_KITCHEN_SINK_RPC_CALL_MS: String(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS),
+        },
+      }).timeoutMs,
+    ).toBe(MAX_KITCHEN_SINK_TIMER_TIMEOUT_MS);
   });
 
   it("uses an explicit RPC port or asks the OS for an available fallback", async () => {
@@ -276,6 +327,85 @@ describe("kitchen-sink RPC gateway teardown", () => {
     ).resolves.toBeUndefined();
 
     expect(child.kill).toHaveBeenCalledOnce();
+  });
+
+  it("signals Windows gateway process trees with taskkill", () => {
+    const child = {
+      kill: vi.fn(),
+      pid: 12345,
+    };
+    const killProcess = vi.fn();
+    const runTaskkill = vi.fn(() => ({ error: undefined, status: 0 }));
+
+    expect(
+      signalGateway(child, "SIGTERM", killProcess, {
+        platform: "win32",
+        runTaskkill,
+      }),
+    ).toBe(true);
+    expect(runTaskkill).toHaveBeenNthCalledWith(
+      1,
+      expectedTaskkillPath(),
+      ["/PID", "12345", "/T"],
+      {
+        stdio: "ignore",
+      },
+    );
+
+    expect(
+      signalGateway(child, "SIGKILL", killProcess, {
+        platform: "win32",
+        runTaskkill,
+      }),
+    ).toBe(true);
+    expect(runTaskkill).toHaveBeenNthCalledWith(
+      2,
+      expectedTaskkillPath(),
+      ["/PID", "12345", "/T", "/F"],
+      {
+        stdio: "ignore",
+      },
+    );
+    expect(killProcess).not.toHaveBeenCalled();
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it("force-kills Windows gateway process trees when graceful taskkill fails", () => {
+    const child = {
+      kill: vi.fn(),
+      pid: 12345,
+    };
+    const killProcess = vi.fn();
+    const runTaskkill = vi
+      .fn()
+      .mockReturnValueOnce({ error: undefined, status: 1 })
+      .mockReturnValueOnce({ error: undefined, status: 0 });
+
+    expect(
+      signalGateway(child, "SIGTERM", killProcess, {
+        platform: "win32",
+        runTaskkill,
+      }),
+    ).toBe(true);
+
+    expect(runTaskkill).toHaveBeenNthCalledWith(
+      1,
+      expectedTaskkillPath(),
+      ["/PID", "12345", "/T"],
+      {
+        stdio: "ignore",
+      },
+    );
+    expect(runTaskkill).toHaveBeenNthCalledWith(
+      2,
+      expectedTaskkillPath(),
+      ["/PID", "12345", "/T", "/F"],
+      {
+        stdio: "ignore",
+      },
+    );
+    expect(killProcess).not.toHaveBeenCalled();
+    expect(child.kill).not.toHaveBeenCalled();
   });
 
   posixIt("does not trust an exited wrapper while the gateway process group is alive", async () => {
@@ -628,6 +758,75 @@ setInterval(() => {}, 1000);
     }
   });
 
+  it("signals Windows command process trees with taskkill", () => {
+    const child = {
+      kill: vi.fn(),
+      pid: 12345,
+    };
+    const runTaskkill = vi.fn(() => ({ error: undefined, status: 0 }));
+
+    signalProcessGroup(child, "SIGTERM", {
+      platform: "win32",
+      runTaskkill,
+    });
+    expect(runTaskkill).toHaveBeenNthCalledWith(
+      1,
+      expectedTaskkillPath(),
+      ["/PID", "12345", "/T"],
+      {
+        stdio: "ignore",
+      },
+    );
+
+    signalProcessGroup(child, "SIGKILL", {
+      platform: "win32",
+      runTaskkill,
+    });
+    expect(runTaskkill).toHaveBeenNthCalledWith(
+      2,
+      expectedTaskkillPath(),
+      ["/PID", "12345", "/T", "/F"],
+      {
+        stdio: "ignore",
+      },
+    );
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it("force-kills Windows command process trees when graceful taskkill fails", () => {
+    const child = {
+      kill: vi.fn(),
+      pid: 12345,
+    };
+    const runTaskkill = vi
+      .fn()
+      .mockReturnValueOnce({ error: undefined, status: 1 })
+      .mockReturnValueOnce({ error: undefined, status: 0 });
+
+    signalProcessGroup(child, "SIGTERM", {
+      platform: "win32",
+      runTaskkill,
+    });
+
+    expect(runTaskkill).toHaveBeenNthCalledWith(
+      1,
+      expectedTaskkillPath(),
+      ["/PID", "12345", "/T"],
+      {
+        stdio: "ignore",
+      },
+    );
+    expect(runTaskkill).toHaveBeenNthCalledWith(
+      2,
+      expectedTaskkillPath(),
+      ["/PID", "12345", "/T", "/F"],
+      {
+        stdio: "ignore",
+      },
+    );
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
   posixIt("rejects timed commands that exit cleanly after SIGTERM", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "openclaw-kitchen-rpc-timeout-zero-"));
     const scriptPath = path.join(root, "term-zero.mjs");
@@ -834,9 +1033,96 @@ setInterval(() => {}, 1000);
       cleanupTempDirs(tempDirs);
     }
   });
+
+  posixIt("cleans active command process groups before parent signal exit", async () => {
+    const tempDirs: string[] = [];
+    const root = makeTempDir(tempDirs, "openclaw-kitchen-rpc-parent-signal-");
+    const runnerPath = path.join(root, "runner.mjs");
+    const scriptPath = path.join(root, "term-zero-grandchild.mjs");
+    const grandchildPidPath = path.join(root, "grandchild.pid");
+    const readyPath = path.join(root, "ready");
+    let grandchildPid = 0;
+    let runner: ReturnType<typeof spawn> | undefined;
+    const grandchildScript = [
+      "const fs = require('node:fs');",
+      "process.on('SIGTERM', () => {});",
+      "process.on('SIGHUP', () => {});",
+      `fs.writeFileSync(${JSON.stringify(readyPath)}, 'ready');`,
+      "setInterval(() => {}, 1000);",
+    ].join("\n");
+
+    writeFileSync(
+      scriptPath,
+      `
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+
+const grandchild = spawn(process.execPath, ["-e", ${JSON.stringify(grandchildScript)}], {
+  stdio: "ignore",
+});
+fs.writeFileSync(${JSON.stringify(grandchildPidPath)}, String(grandchild.pid));
+process.on("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+      "utf8",
+    );
+    writeFileSync(
+      runnerPath,
+      `
+import { runCommand } from ${JSON.stringify(
+        new URL("../../scripts/e2e/kitchen-sink-rpc-walk.mjs", import.meta.url).href,
+      )};
+
+await runCommand(process.execPath, [${JSON.stringify(scriptPath)}], {
+  timeoutKillGraceMs: 100,
+  timeoutMs: 30_000,
+});
+`,
+      "utf8",
+    );
+
+    try {
+      runner = spawn(process.execPath, [runnerPath], {
+        cwd: process.cwd(),
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      await waitFor(() => existsSync(readyPath) && existsSync(grandchildPidPath));
+      grandchildPid = Number.parseInt(readText(grandchildPidPath), 10);
+      expect(Number.isInteger(grandchildPid)).toBe(true);
+      expect(isProcessAlive(grandchildPid)).toBe(true);
+
+      runner.kill("SIGTERM");
+
+      await expect(waitForChildClose(runner, 5_000)).resolves.toEqual({
+        code: null,
+        signal: "SIGTERM",
+      });
+      await waitFor(() => !isProcessAlive(grandchildPid), 5_000);
+    } finally {
+      if (grandchildPid && isProcessAlive(grandchildPid)) {
+        process.kill(grandchildPid, "SIGKILL");
+      }
+      if (runner?.pid && isProcessAlive(runner.pid)) {
+        runner.kill("SIGKILL");
+      }
+      cleanupTempDirs(tempDirs);
+    }
+  });
 });
 
 describe("kitchen-sink RPC payload unwrapping", () => {
+  it("parses the final JSON record without accepting inline diagnostic objects", () => {
+    const parsed = parseJsonOutput(
+      [
+        'debug: ignored inline diagnostic {"ok":false,"result":{"stale":true}}',
+        JSON.stringify({ ok: true, result: { current: true } }, null, 2),
+        'warning: ignored trailing diagnostic {"ok":false,"result":{"stale":true}}',
+      ].join("\n"),
+    );
+
+    expect(parsed).toEqual({ ok: true, result: { current: true } });
+  });
+
   it("preserves explicit nullish JSON-RPC result fields", () => {
     expect(unwrapRpcPayload({ jsonrpc: "2.0", result: null })).toBeNull();
     expect(unwrapRpcPayload({ jsonrpc: "2.0", result: undefined })).toBeUndefined();
@@ -1450,6 +1736,15 @@ describe("kitchen-sink RPC health/status assertions", () => {
 });
 
 describe("kitchen-sink RPC process sampling", () => {
+  it("rejects unsafe Windows System32 executable names", () => {
+    expect(() => resolveWindowsSystem32Path("..\\netstat.exe")).toThrow(
+      /Invalid Windows System32 executable name/u,
+    );
+    expect(() => resolveWindowsSystem32Path("netstat")).toThrow(
+      /Invalid Windows System32 executable name/u,
+    );
+  });
+
   it("samples RSS on Windows instead of silently disabling the resource guard", async () => {
     const calls: Array<{ command: string; args: string[] }> = [];
     const sample = await sampleProcess(1234, {
@@ -1467,7 +1762,7 @@ describe("kitchen-sink RPC process sampling", () => {
       processId: 5678,
       rssMiB: 256,
     });
-    expect(calls[0]?.command).toBe("powershell.exe");
+    expect(calls[0]?.command).toBe(expectedPowerShellPath());
     expect(calls[0]?.args.join(" ")).toContain("$rootPid = 1234");
     expect(calls[0]?.args.join(" ")).toContain("ParentProcessId");
   });
@@ -1499,22 +1794,18 @@ describe("kitchen-sink RPC process sampling", () => {
     expect(command).toContain("Sort-Object WorkingSet64 -Descending");
   });
 
-  it("falls back to the legacy powershell command name on Windows", async () => {
+  it("does not fall back to a PATH-resolved powershell command on Windows", async () => {
     const commands: string[] = [];
     const sample = await sampleProcess(1234, {
       platform: "win32",
       runCommand: async (command: string) => {
         commands.push(command);
-        if (command === "powershell.exe") {
-          throw new Error("missing powershell.exe");
-        }
-        return { stdout: `${96 * 1024 * 1024} 0 1234`, stderr: "" };
+        throw new Error("trusted powershell unavailable");
       },
     });
 
-    expect(commands).toEqual(["powershell.exe", "powershell"]);
-    expect(sample?.rssMiB).toBe(96);
-    expect(sample?.aggregateRssMiB).toBe(96);
+    expect(commands).toEqual([expectedPowerShellPath()]);
+    expect(sample).toBeNull();
   });
 
   it("does not truncate malformed Windows PowerShell CPU or id samples", async () => {
@@ -1597,7 +1888,7 @@ describe("kitchen-sink RPC process sampling", () => {
     const sample = await sampleWindowsProcessByPort(19675, {
       runCommand: async (command: string, args: string[]) => {
         calls.push({ command, args });
-        if (command === "netstat.exe") {
+        if (command === expectedWindowsSystem32Path("netstat.exe")) {
           return {
             stdout: [
               "  Proto  Local Address          Foreign Address        State           PID",
@@ -1608,7 +1899,7 @@ describe("kitchen-sink RPC process sampling", () => {
             stderr: "",
           };
         }
-        if (command === "powershell.exe") {
+        if (command === expectedPowerShellPath()) {
           return { stdout: `${384 * 1024 * 1024} 2.25 6789 ${512 * 1024 * 1024}`, stderr: "" };
         }
         throw new Error(`unexpected command ${command}`);
@@ -1623,9 +1914,9 @@ describe("kitchen-sink RPC process sampling", () => {
       rssMiB: 384,
     });
     expect(calls).toEqual([
-      { command: "netstat.exe", args: ["-ano", "-p", "tcp"] },
+      { command: expectedWindowsSystem32Path("netstat.exe"), args: ["-ano", "-p", "tcp"] },
       {
-        command: "powershell.exe",
+        command: expectedPowerShellPath(),
         args: expect.arrayContaining(["-Command", expect.stringContaining("$rootPid = 6789")]),
       },
     ]);
@@ -1636,7 +1927,7 @@ describe("kitchen-sink RPC process sampling", () => {
     const sample = await sampleWindowsProcessByPort(19675, {
       runCommand: async (command: string) => {
         calls.push(command);
-        if (command === "netstat.exe") {
+        if (command === expectedWindowsSystem32Path("netstat.exe")) {
           return {
             stdout: [
               "  Proto  Local Address          Foreign Address        State           PID",
@@ -1645,10 +1936,10 @@ describe("kitchen-sink RPC process sampling", () => {
             stderr: "",
           };
         }
-        if (command === "powershell.exe" || command === "powershell") {
+        if (command === expectedPowerShellPath()) {
           throw new Error("powershell unavailable");
         }
-        if (command === "tasklist.exe") {
+        if (command === expectedWindowsSystem32Path("tasklist.exe")) {
           return {
             stdout: '"node.exe","6789","Console","1","262,144 K"',
             stderr: "",
@@ -1664,13 +1955,17 @@ describe("kitchen-sink RPC process sampling", () => {
       processId: 6789,
       rssMiB: 256,
     });
-    expect(calls).toEqual(["netstat.exe", "powershell.exe", "powershell", "tasklist.exe"]);
+    expect(calls).toEqual([
+      expectedWindowsSystem32Path("netstat.exe"),
+      expectedPowerShellPath(),
+      expectedWindowsSystem32Path("tasklist.exe"),
+    ]);
   });
 
   it("falls back to the known Windows pid when tasklist reports malformed pid text", async () => {
     const sample = await sampleWindowsProcessByPort(19675, {
       runCommand: async (command: string) => {
-        if (command === "netstat.exe") {
+        if (command === expectedWindowsSystem32Path("netstat.exe")) {
           return {
             stdout: [
               "  Proto  Local Address          Foreign Address        State           PID",
@@ -1679,10 +1974,10 @@ describe("kitchen-sink RPC process sampling", () => {
             stderr: "",
           };
         }
-        if (command === "powershell.exe" || command === "powershell") {
+        if (command === expectedPowerShellPath()) {
           throw new Error("powershell unavailable");
         }
-        if (command === "tasklist.exe") {
+        if (command === expectedWindowsSystem32Path("tasklist.exe")) {
           return {
             stdout: '"node.exe","9999x","Console","1","262,144 K"',
             stderr: "",
@@ -1703,7 +1998,7 @@ describe("kitchen-sink RPC process sampling", () => {
   it("rejects malformed tasklist RSS instead of stripping digits", async () => {
     const sample = await sampleWindowsProcessByPort(19675, {
       runCommand: async (command: string) => {
-        if (command === "netstat.exe") {
+        if (command === expectedWindowsSystem32Path("netstat.exe")) {
           return {
             stdout: [
               "  Proto  Local Address          Foreign Address        State           PID",
@@ -1712,10 +2007,10 @@ describe("kitchen-sink RPC process sampling", () => {
             stderr: "",
           };
         }
-        if (command === "powershell.exe" || command === "powershell") {
+        if (command === expectedPowerShellPath()) {
           throw new Error("powershell unavailable");
         }
-        if (command === "tasklist.exe") {
+        if (command === expectedWindowsSystem32Path("tasklist.exe")) {
           return {
             stdout: '"node.exe","6789","Console","1","262x144 K"',
             stderr: "",
@@ -1764,6 +2059,23 @@ describe("kitchen-sink RPC process sampling", () => {
     expect(sample).toEqual({
       aggregateRssMiB: 256,
       cpuPercent: null,
+      processId: 4321,
+      rssMiB: 256,
+    });
+  });
+
+  it("does not loop forever on self-parenting POSIX process rows", async () => {
+    const sample = await sampleProcess(4321, {
+      platform: "linux",
+      runCommand: async () => ({
+        stdout: " 4321  4321  262144  12.5 node dist/index.js gateway --port 19080",
+        stderr: "",
+      }),
+    });
+
+    expect(sample).toEqual({
+      aggregateRssMiB: 256,
+      cpuPercent: 12.5,
       processId: 4321,
       rssMiB: 256,
     });
@@ -2200,6 +2512,20 @@ async function waitFor(condition: () => boolean, timeoutMs = 3_000) {
     }
     await delay(25);
   }
+}
+
+async function waitForChildClose(child: ReturnType<typeof spawn>, timeoutMs = 3_000) {
+  return await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+    (resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(new Error("child did not close before timeout"));
+      }, timeoutMs);
+      child.once("close", (code, signal) => {
+        clearTimeout(timeout);
+        resolve({ code, signal });
+      });
+    },
+  );
 }
 
 function isProcessAlive(pid: number) {
