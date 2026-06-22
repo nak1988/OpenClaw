@@ -135,6 +135,29 @@ describe("isHeartbeatOkResponse", () => {
       ),
     ).toBe(false);
   });
+
+  it("matches heartbeat acks that include reasoning blocks", () => {
+    // Model-internal reasoning blocks should not prevent heartbeat filtering.
+    expect(
+      isHeartbeatOkResponse({
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "Checking for new tasks..." },
+          { type: "text", text: "HEARTBEAT_OK" },
+        ],
+      }),
+    ).toBe(true);
+
+    expect(
+      isHeartbeatOkResponse({
+        role: "assistant",
+        content: [
+          { type: "reasoning", reasoning: "Nothing to do" },
+          { type: "text", text: "HEARTBEAT_OK" },
+        ],
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("filterHeartbeatTranscriptArtifacts", () => {
@@ -187,6 +210,30 @@ describe("filterHeartbeatTranscriptArtifacts", () => {
         },
       ]);
     }
+  });
+
+  it("removes heartbeat pairs where the assistant response includes reasoning blocks", () => {
+    const messages = [
+      { role: "user", content: "Hello" },
+      { role: "assistant", content: "Hi there!" },
+      { role: "user", content: HEARTBEAT_PROMPT },
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "Checking for due tasks..." },
+          { type: "text", text: "HEARTBEAT_OK" },
+        ],
+      },
+      { role: "user", content: "What time is it?" },
+      { role: "assistant", content: "It is 3pm." },
+    ];
+
+    expect(filterHeartbeatTranscriptArtifacts(messages, undefined, HEARTBEAT_PROMPT)).toEqual([
+      { role: "user", content: "Hello" },
+      { role: "assistant", content: "Hi there!" },
+      { role: "user", content: "What time is it?" },
+      { role: "assistant", content: "It is 3pm." },
+    ]);
   });
 
   it("removes prompt-only interrupted heartbeat spans", () => {
