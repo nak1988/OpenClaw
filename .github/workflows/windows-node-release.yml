@@ -283,3 +283,19 @@ jobs:
             ForEach-Object {
               "- https://github.com/openclaw/openclaw/releases/download/$env:RELEASE_TAG/$($_.Name)"
             } >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Checkout repo
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check Windows Hub version alignment
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          .github/scripts/check-windows-node-version.ps1 `
+            -ReleaseTag $env:RELEASE_TAG `
+            -MaxPatchLag 0
