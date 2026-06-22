@@ -119,6 +119,7 @@ import {
 import {
   GENERIC_EXTERNAL_RUN_FAILURE_TEXT,
   HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT,
+  NON_DELIVERABLE_TERMINAL_TURN_USER_TEXT,
 } from "./agent-runner-failure-copy.js";
 import {
   buildEmbeddedRunExecutionParams,
@@ -1787,6 +1788,10 @@ export async function runAgentTurnWithFallback(params: {
   };
   let transientHttpRetriesRemaining = 1;
   const consumeTransientHttpRetry = () => transientHttpRetriesRemaining-- > 0;
+  // Single-retry budget for non_deliverable_terminal_turn: the model stopped
+  // between tool calls without producing any output, so retry is idempotent.
+  let nonDeliverableTurnRetriesRemaining = 1;
+  const consumeNonDeliverableTurnRetry = () => nonDeliverableTurnRetriesRemaining-- > 0;
   let liveModelSwitchRetries = 0;
   let bootstrapPromptWarningSignaturesSeen = resolveBootstrapWarningSignaturesSeen(
     params.getActiveSessionEntry()?.systemPromptReport,
@@ -2925,6 +2930,20 @@ export async function runAgentTurnWithFallback(params: {
       fallbackProvider = fallbackResult.provider;
       fallbackModel = fallbackResult.model;
       fallbackExhausted = fallbackResult.outcome === "exhausted";
+      const trajectoryTerminalError = runResult?.meta?.trajectoryTerminalError;
+      const hasVisibleNonErrorPayload = runResult?.payloads?.some(
+        (p) => !p.isError && hasNonEmptyString(p.text),
+      );
+      if (
+        trajectoryTerminalError === "non_deliverable_terminal_turn" &&
+        !hasVisibleNonErrorPayload &&
+        !fallbackExhausted &&
+        consumeNonDeliverableTurnRetry()
+      ) {
+        pendingLifecycleTerminal = undefined;
+        defaultRuntime.error("Non-deliverable terminal turn detected, retrying once.");
+        continue;
+      }
       const settledLifecycleTerminal =
         pendingLifecycleTerminal?.provider === fallbackProvider &&
         pendingLifecycleTerminal.model === fallbackModel
@@ -3316,6 +3335,30 @@ export async function runAgentTurnWithFallback(params: {
         kind: "final",
         payload: markAgentRunFailureReplyPayload({
           text: "⚠️ Context overflow — this conversation is too large for the model. Use /new to start a fresh session.",
+        }),
+      };
+    }
+  }
+
+  // Surface non_deliverable_terminal_turn as a specific, actionable message
+  // instead of the generic "Something went wrong" fallback. The model stopped
+  // between tool calls without producing any output, so retry is idempotent.
+  // The auto-retry above (consumeNonDeliverableTurnRetry) fires once before we
+  // reach this point; this return handles the exhausted-retry case.
+  if (runResult) {
+    const trajectoryTerminalError = runResult.meta?.trajectoryTerminalError;
+    const hasAnyPayloadText = runResult.payloads?.some((p) => normalizeOptionalString(p.text));
+    if (trajectoryTerminalError === "non_deliverable_terminal_turn" && !hasAnyPayloadText) {
+      params.replyOperation?.fail("run_failed", new Error("non_deliverable_terminal_turn"));
+      return {
+        kind: "final",
+        payload: markAgentRunFailureReplyPayload({
+          text: resolveExternalRunFailureTextForConversation({
+            text: NON_DELIVERABLE_TERMINAL_TURN_USER_TEXT,
+            sessionCtx: params.sessionCtx,
+            isGenericRunnerFailure: false,
+            cfg: params.followupRun.run.config,
+          }),
         }),
       };
     }

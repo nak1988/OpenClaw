@@ -26,7 +26,10 @@ import {
   resolveSessionRuntimeOverrideForProvider,
   resolveRunAfterAutoFallbackPrimaryProbeRecheck,
 } from "./agent-runner-execution.js";
-import { HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT } from "./agent-runner-failure-copy.js";
+import {
+  HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT,
+  NON_DELIVERABLE_TERMINAL_TURN_USER_TEXT,
+} from "./agent-runner-failure-copy.js";
 import {
   PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE,
   PROVIDER_INTERNAL_ERROR_USER_MESSAGE,
@@ -7951,5 +7954,91 @@ describe("runAgentTurnWithFallback", () => {
     expectMockCallArgFields(state.runEmbeddedAgentMock, 1, "fallback candidate", {
       suppressNextUserMessagePersistence: true,
     });
+  });
+
+  it("auto-retries once when the run result has non_deliverable_terminal_turn with no visible payloads", async () => {
+    // First call: non_deliverable_terminal_turn with empty payloads triggers retry.
+    state.runEmbeddedAgentMock.mockResolvedValueOnce({
+      payloads: [],
+      meta: { trajectoryTerminalError: "non_deliverable_terminal_turn" },
+    });
+    // Second call (retry): succeeds.
+    state.runEmbeddedAgentMock.mockResolvedValueOnce({
+      payloads: [{ text: "ok after retry" }],
+      meta: {},
+    });
+    state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => ({
+      outcome: "completed",
+      result: await params.run("anthropic", "claude"),
+      provider: "anthropic",
+      model: "claude",
+      attempts: [],
+    }));
+    state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => ({
+      outcome: "completed",
+      result: await params.run("anthropic", "claude"),
+      provider: "anthropic",
+      model: "claude",
+      attempts: [],
+    }));
+
+    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
+    const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
+
+    // Should have retried: the embedded runner was called twice.
+    expect(state.runEmbeddedAgentMock).toHaveBeenCalledTimes(2);
+    expect(result.kind).toBe("success");
+  });
+
+  it("returns a specific final error when non_deliverable_terminal_turn retry is exhausted", async () => {
+    // Both attempts return non_deliverable_terminal_turn with no payloads.
+    state.runEmbeddedAgentMock.mockResolvedValue({
+      payloads: [],
+      meta: { trajectoryTerminalError: "non_deliverable_terminal_turn" },
+    });
+    state.runWithModelFallbackMock.mockImplementation(async (params: FallbackRunnerParams) => ({
+      outcome: "completed",
+      result: await params.run("anthropic", "claude"),
+      provider: "anthropic",
+      model: "claude",
+      attempts: [],
+    }));
+
+    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
+    const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
+
+    // First call retries, second call exhausts → should surface the specific message.
+    expect(state.runEmbeddedAgentMock).toHaveBeenCalledTimes(2);
+    expect(result.kind).toBe("final");
+    const payloadText = (result as { kind: "final"; payload: { text: string } }).payload.text;
+    expect(payloadText).toBe(NON_DELIVERABLE_TERMINAL_TURN_USER_TEXT);
+  });
+
+  it("does not retry non_deliverable_terminal_turn when fallback is already exhausted", async () => {
+    state.runEmbeddedAgentMock.mockResolvedValueOnce({
+      payloads: [],
+      meta: { trajectoryTerminalError: "non_deliverable_terminal_turn" },
+    });
+    state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => ({
+      outcome: "exhausted",
+      result: await params.run("anthropic", "claude"),
+      provider: "anthropic",
+      model: "claude",
+      attempts: [{ provider: "anthropic", model: "claude", error: "previous error" }],
+    }));
+
+    const { replyOperation, failMock } = createMockReplyOperation();
+    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
+    const result = await runAgentTurnWithFallback(
+      createMinimalRunAgentTurnParams({ replyOperation }),
+    );
+
+    // Should NOT retry because fallback is already exhausted.
+    expect(state.runEmbeddedAgentMock).toHaveBeenCalledTimes(1);
+    // The exhausted path surfaces via the final error handler.
+    expect(result.kind).toBe("final");
+    expect(failMock).toHaveBeenCalledWith("run_failed", expect.any(Error));
+    const payloadText = (result as { kind: "final"; payload: { text: string } }).payload.text;
+    expect(payloadText).toBe(NON_DELIVERABLE_TERMINAL_TURN_USER_TEXT);
   });
 });

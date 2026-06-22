@@ -177,6 +177,8 @@ export type EmbeddedAgentRunMeta = {
     name: string;
     arguments: string;
   }>;
+  /** Terminal error reason from trajectory classification (e.g. "non_deliverable_terminal_turn"). */
+  trajectoryTerminalError?: string;
   executionTrace?: ExecutionTrace;
   requestShaping?: RequestShapingTrace;
   promptSegments?: PromptSegmentTrace[];
