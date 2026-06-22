@@ -234,14 +234,16 @@ async function buildLocalExecPolicyShowPayload(): Promise<ExecPolicyShowPayload>
   const hasNodeRuntimeScope = scopes.some(
     (scope) => scope.runtimeApprovalsSource === "node-runtime",
   );
+  const sessionScopeNote =
+    "Per-session /exec overrides are not included; send /exec in the target session to inspect them.";
   return {
     configPath: configSnapshot.path,
     approvalsPath: approvalsSnapshot.path,
     approvalsExists: approvalsSnapshot.exists,
     effectivePolicy: {
       note: hasNodeRuntimeScope
-        ? "Scopes requesting host=node are node-managed at runtime. Local approvals are shown only for local/gateway scopes."
-        : "Effective exec policy is the host approvals file intersected with requested tools.exec policy.",
+        ? `Scopes requesting host=node are node-managed at runtime. Local approvals are shown only for local/gateway scopes. ${sessionScopeNote}`
+        : `Effective exec policy is the host approvals file intersected with requested tools.exec policy. ${sessionScopeNote}`,
       scopes,
     },
   };

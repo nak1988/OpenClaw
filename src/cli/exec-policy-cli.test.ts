@@ -288,6 +288,8 @@ describe("exec-policy CLI", () => {
       configPath: "/tmp/openclaw.json",
       approvalsPath: "/tmp/exec-approvals.json",
     });
+    const effectivePolicy = payload.effectivePolicy as { note?: unknown } | undefined;
+    expect(String(effectivePolicy?.note)).toContain("Per-session /exec overrides are not included");
     const scope = readFirstPolicyScope(payload);
     expectFields(scope, { scopeLabel: "tools.exec" });
     expectFields(scope.security, {
