@@ -321,6 +321,11 @@ export function createCronPromptExecutor(params: {
             timeoutMs: params.timeoutMs,
             runId: params.cronSession.sessionEntry.sessionId,
             lane: resolveCronAgentLane(params.lane),
+            // When delivery was not requested (--no-deliver), an empty assistant
+            // reply means "nothing to report" — treat it as silent success instead
+            // of throwing FailoverError.  With delivery enabled, empty output is
+            // still an error because someone/something is expecting content.
+            allowEmptyAssistantReplyAsSilent: !params.deliveryRequested,
             cliSessionId,
             skillsSnapshot: params.skillsSnapshot,
             messageChannel,
@@ -380,6 +385,9 @@ export function createCronPromptExecutor(params: {
           prompt: modelPrompt,
           transcriptPrompt: deliveryTargetRuntimeContext ? promptText : undefined,
           lane: resolveCronAgentLane(params.lane),
+          // Same gating as the CLI runner path above — only silence when no
+          // delivery target is expecting output.
+          allowEmptyAssistantReplyAsSilent: !params.deliveryRequested,
           provider: providerOverride,
           model: modelOverride,
           modelFallbacksOverride: cronFallbacksOverride,
