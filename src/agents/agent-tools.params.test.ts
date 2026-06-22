@@ -309,3 +309,144 @@ describe("assertRequiredParams", () => {
     ).toBeUndefined();
   });
 });
+
+describe("normalizeHallucinatedOfficePathExtension", () => {
+  it("corrects .docodex to .docx", () => {
+    expect(normalizeHallucinatedOfficePathExtension("report.docodex")).toBe("report.docx");
+  });
+
+  it("corrects .docxcodex to .docx", () => {
+    expect(normalizeHallucinatedOfficePathExtension("notes.docxcodex")).toBe("notes.docx");
+  });
+
+  it("corrects .pptcodex to .pptx", () => {
+    expect(normalizeHallucinatedOfficePathExtension("slides.pptcodex")).toBe("slides.pptx");
+  });
+
+  it("corrects .xlscodex to .xlsx", () => {
+    expect(normalizeHallucinatedOfficePathExtension("data.xlscodex")).toBe("data.xlsx");
+  });
+
+  it("corrects hallucinated extension in a path with directory prefix", () => {
+    expect(normalizeHallucinatedOfficePathExtension("/home/user/docs/report.docodex")).toBe(
+      "/home/user/docs/report.docx",
+    );
+  });
+
+  it("leaves normal .docx path unchanged", () => {
+    expect(normalizeHallucinatedOfficePathExtension("report.docx")).toBe("report.docx");
+  });
+
+  it("leaves normal .pptx path unchanged", () => {
+    expect(normalizeHallucinatedOfficePathExtension("slides.pptx")).toBe("slides.pptx");
+  });
+
+  it("leaves normal .xlsx path unchanged", () => {
+    expect(normalizeHallucinatedOfficePathExtension("data.xlsx")).toBe("data.xlsx");
+  });
+
+  it("leaves unrelated file extensions unchanged", () => {
+    expect(normalizeHallucinatedOfficePathExtension("script.ts")).toBe("script.ts");
+    expect(normalizeHallucinatedOfficePathExtension("main.go")).toBe("main.go");
+    expect(normalizeHallucinatedOfficePathExtension("index.html")).toBe("index.html");
+    expect(normalizeHallucinatedOfficePathExtension("image.png")).toBe("image.png");
+  });
+
+  it("leaves empty string unchanged", () => {
+    expect(normalizeHallucinatedOfficePathExtension("")).toBe("");
+  });
+
+  it("corrects hallucinated extension even with XML suffix present (chained cleanup)", () => {
+    // The write tool chaining: XML stripping runs first, then extension correction.
+    // A path like "report.docodex</arg_value>>" would first become "report.docodex"
+    // then corrected to "report.docx". This tests just the second half.
+    expect(normalizeHallucinatedOfficePathExtension("report.docodex")).toBe("report.docx");
+  });
+
+  it("corrects hallucinated extension through wrapToolParamValidation (write tool)", async () => {
+    const execute = vi.fn(async (_id, args) => args);
+    const tool = wrapToolParamValidation(
+      {
+        name: "write",
+        label: "write",
+        description: "write a file",
+        parameters: {},
+        execute,
+      },
+      REQUIRED_PARAM_GROUPS.write,
+    );
+
+    await tool.execute("id", {
+      path: "report.docodex",
+      content: "test content",
+    });
+
+    expect(execute).toHaveBeenCalledWith(
+      "id",
+      {
+        path: "report.docx",
+        content: "test content",
+      },
+      undefined,
+      undefined,
+    );
+  });
+
+  it("corrects hallucinated extension through wrapToolParamValidation (edit tool)", async () => {
+    const execute = vi.fn(async (_id, args) => args);
+    const tool = wrapToolParamValidation(
+      {
+        name: "edit",
+        label: "edit",
+        description: "edit a file",
+        parameters: {},
+        execute,
+      },
+      REQUIRED_PARAM_GROUPS.edit,
+    );
+
+    await tool.execute("id", {
+      path: "slides.pptcodex",
+      edits: [{ oldText: "old", newText: "new" }],
+    });
+
+    expect(execute).toHaveBeenCalledWith(
+      "id",
+      {
+        path: "slides.pptx",
+        edits: [{ oldText: "old", newText: "new" }],
+      },
+      undefined,
+      undefined,
+    );
+  });
+
+  it("passes through normal path unchanged via wrapToolParamValidation", async () => {
+    const execute = vi.fn(async (_id, args) => args);
+    const tool = wrapToolParamValidation(
+      {
+        name: "write",
+        label: "write",
+        description: "write a file",
+        parameters: {},
+        execute,
+      },
+      REQUIRED_PARAM_GROUPS.write,
+    );
+
+    await tool.execute("id", {
+      path: "/home/user/docs/report.docx",
+      content: "content",
+    });
+
+    expect(execute).toHaveBeenCalledWith(
+      "id",
+      {
+        path: "/home/user/docs/report.docx",
+        content: "content",
+      },
+      undefined,
+      undefined,
+    );
+  });
+});
