@@ -60,6 +60,10 @@ export async function delegateCompactionToRuntime(
     ...(currentTokenCount !== undefined ? { currentTokenCount } : {}),
     force: params.force,
     customInstructions: params.customInstructions,
+    // Forward the caller abort so `/stop` cancels delegated runtime compaction.
+    // Without this the synthetic active-run handle can clear while runtime
+    // compaction keeps running and writing session state (#89868).
+    abortSignal: params.abortSignal,
     workspaceDir:
       typeof runtimeContext.workspaceDir === "string" ? runtimeContext.workspaceDir : process.cwd(),
   });
