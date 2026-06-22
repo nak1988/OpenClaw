@@ -11,11 +11,32 @@ type OsSummary = {
 };
 
 const cachedOsSummaryByKey = new Map<string, OsSummary>();
+const cachedOsRuntimeNameByKey = new Map<string, string>();
 
 function macosVersion(): string {
   const res = spawnSync("sw_vers", ["-productVersion"], { encoding: "utf-8" });
   const out = normalizeOptionalString(res.stdout) ?? "";
   return out || os.release();
+}
+
+/** Resolves the OS name/release text used before a separate architecture field. */
+export function resolveOsRuntimeName(): string {
+  const platform = os.platform();
+  const release = os.release();
+  const type = os.type();
+  const cacheKey = `${platform}\0${type}\0${release}`;
+  const cached = cachedOsRuntimeNameByKey.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const runtimeName = (() => {
+    if (platform === "darwin") {
+      return `macos ${macosVersion()}`;
+    }
+    return `${type} ${release}`;
+  })();
+  cachedOsRuntimeNameByKey.set(cacheKey, runtimeName);
+  return runtimeName;
 }
 
 /** Resolves a compact OS label for diagnostics, logs, and environment summaries. */
