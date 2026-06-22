@@ -3208,7 +3208,7 @@ function createDeepSeekDsmlToolCallRecoverer() {
       const afterOpen = buffer.slice(open.token.length);
       const close = findEarliestStringToken(afterOpen, DEEPSEEK_DSML_TOOL_CLOSE_TOKENS);
       if (!close) {
-        if (final || buffer.length > MAX_DSML_RECOVERY_BUFFER_BYTES) {
+        if (final || Buffer.byteLength(buffer, "utf8") > MAX_DSML_RECOVERY_BUFFER_BYTES) {
           output.push({ kind: "text", text: buffer });
           buffer = "";
         }
