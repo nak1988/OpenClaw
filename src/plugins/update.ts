@@ -67,7 +67,12 @@ import {
 } from "./official-external-plugin-catalog.js";
 import { resolvePackagePluginApiRange } from "./package-compat.js";
 import { linkOpenClawPeerDependencies } from "./plugin-peer-link.js";
-import { defaultSlotIdForKey } from "./slots.js";
+import {
+  MEMORY_PLUGIN_SLOT_KEYS,
+  PLUGIN_SLOT_KEYS,
+  resetAgentMemoryPluginSlotReferences,
+  resetPluginSlotReferences,
+} from "./slots.js";
 
 /** Logger surface used by plugin update flows. */
 export type PluginUpdateLogger = {
@@ -1063,15 +1068,60 @@ function migratePluginConfigId(cfg: OpenClawConfig, fromId: string, toId: string
   }
 
   const slots = plugins.slots;
-  if (slots?.memory === fromId || slots?.contextEngine === fromId) {
-    ensureNextPlugins().slots = {
-      ...slots,
-      ...(slots.memory === fromId ? { memory: toId } : {}),
-      ...(slots.contextEngine === fromId ? { contextEngine: toId } : {}),
-    };
+  const nextSlots = slots ? { ...slots } : undefined;
+  let slotsChanged = false;
+  if (nextSlots) {
+    for (const slotKey of PLUGIN_SLOT_KEYS) {
+      if (nextSlots[slotKey] === fromId) {
+        nextSlots[slotKey] = toId;
+        slotsChanged = true;
+      }
+    }
+  }
+  if (slotsChanged) {
+    ensureNextPlugins().slots = nextSlots;
   }
 
-  return nextPlugins === plugins ? cfg : { ...cfg, plugins: nextPlugins };
+  const agentList = Array.isArray(cfg.agents?.list) ? cfg.agents.list : undefined;
+  let nextAgentList: typeof agentList | undefined;
+  if (agentList) {
+    for (const [agentIndex, agent] of agentList.entries()) {
+      const agentSlots = agent?.plugins?.slots;
+      if (!agentSlots) {
+        continue;
+      }
+      let nextAgentSlots: typeof agentSlots | undefined;
+      for (const slotKey of MEMORY_PLUGIN_SLOT_KEYS) {
+        if (agentSlots[slotKey] !== fromId) {
+          continue;
+        }
+        nextAgentSlots ??= { ...agentSlots };
+        nextAgentSlots[slotKey] = toId;
+      }
+      if (!nextAgentSlots) {
+        continue;
+      }
+      nextAgentList ??= [...agentList];
+      nextAgentList[agentIndex] = {
+        ...agent,
+        plugins: {
+          ...agent.plugins,
+          slots: nextAgentSlots,
+        },
+      };
+    }
+  }
+
+  const nextConfig = nextPlugins === plugins ? cfg : { ...cfg, plugins: nextPlugins };
+  return nextAgentList
+    ? {
+        ...nextConfig,
+        agents: {
+          ...cfg.agents,
+          list: nextAgentList,
+        },
+      }
+    : nextConfig;
 }
 
 function withoutPluginInstallRecord(cfg: OpenClawConfig, pluginId: string): OpenClawConfig {
@@ -1130,30 +1180,16 @@ function resetDisabledPluginSlots(
   slots: NonNullable<OpenClawConfig["plugins"]>["slots"] | undefined,
   pluginId: string,
 ): NonNullable<OpenClawConfig["plugins"]>["slots"] | undefined {
-  if (!slots) {
-    return slots;
-  }
-  let next = slots;
-  if (next.memory === pluginId) {
-    next = {
-      ...next,
-      memory: defaultSlotIdForKey("memory"),
-    };
-  }
-  if (next.contextEngine === pluginId) {
-    next = {
-      ...next,
-      contextEngine: defaultSlotIdForKey("contextEngine"),
-    };
-  }
-  return next;
+  return resetPluginSlotReferences(slots, pluginId).slots;
 }
 
 function disablePluginConfigEntry(config: OpenClawConfig, pluginId: string): OpenClawConfig {
   const pluginsConfig = config.plugins ?? {};
   const existingEntry = pluginsConfig.entries?.[pluginId];
+  const agentSlotReset = resetAgentMemoryPluginSlotReferences(config.agents, pluginId);
   return {
     ...config,
+    agents: agentSlotReset.agents,
     plugins: {
       ...pluginsConfig,
       allow: removeDisabledPluginIdFromList(pluginsConfig.allow, pluginId),
