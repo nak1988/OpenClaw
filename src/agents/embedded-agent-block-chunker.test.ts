@@ -64,8 +64,32 @@ describe("EmbeddedBlockChunker", () => {
 
     const chunks = drainChunks(chunker);
 
-    expect(chunks).toEqual(["First paragraph.\n\nSecond paragraph."]);
+    // The paragraph separator is kept attached to the emitted chunk so a client
+    // that concatenates successive streamed deliveries recovers the boundary.
+    expect(chunks).toEqual(["First paragraph.\n\nSecond paragraph.\n\n"]);
     expect(chunker.bufferedText).toBe("Third paragraph.");
+  });
+
+  it("preserves paragraph separators across streamed deliveries (#42106)", () => {
+    // A reply split into more than one block-streamed delivery must stay
+    // Markdown-equivalent when a client concatenates the deliveries. Regression
+    // for paragraph separators being consumed at flush boundaries.
+    const chunker = createFlushOnParagraphChunker({ minChars: 1, maxChars: 200 });
+    const input = "# Title\n\nFirst paragraph.\n\nSecond paragraph.";
+    chunker.append(input);
+
+    const chunks: string[] = [];
+    chunker.drain({ force: false, emit: (chunk) => chunks.push(chunk) });
+    chunker.drain({ force: true, emit: (chunk) => chunks.push(chunk) });
+
+    expect(chunks.length).toBeGreaterThan(1);
+    // Concatenating the streamed deliveries reconstructs the original text,
+    // blank-line paragraph boundaries included.
+    expect(chunks.join("")).toBe(input);
+    // No delivery is just whitespace.
+    for (const chunk of chunks) {
+      expect(chunk.trim().length).toBeGreaterThan(0);
+    }
   });
 
   it("still force flushes buffered paragraphs below minChars at the end", () => {
@@ -107,7 +131,9 @@ describe("EmbeddedBlockChunker", () => {
     const chunks = drainChunks(chunker);
 
     expectChunksWithinLength(chunks, 10);
-    expect(chunks).toEqual(["abcdefghij", "k"]);
+    // The 'k' overflow carries the paragraph separator so concatenating it with
+    // the later "Rest" delivery reconstructs "abcdefghijk\n\nRest".
+    expect(chunks).toEqual(["abcdefghij", "k\n\n"]);
     expect(chunker.bufferedText).toBe("Rest");
   });
 
@@ -135,7 +161,9 @@ describe("EmbeddedBlockChunker", () => {
 
     const chunks = drainChunks(chunker);
 
-    expect(chunks).toEqual(["Intro\n```js\nconst a = 1;\n\nconst b = 2;\n```"]);
+    // The closing fence keeps its trailing paragraph separator so the later
+    // "After fence" delivery does not run into the fence marker.
+    expect(chunks).toEqual(["Intro\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\n"]);
     expect(chunker.bufferedText).toBe("After fence");
   });
 

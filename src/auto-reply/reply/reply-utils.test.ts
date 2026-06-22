@@ -1055,6 +1055,43 @@ describe("block reply coalescer", () => {
     }
   });
 
+  it("does not double the separator when buffered text already ends with it (#42106)", async () => {
+    // Block-streamed chunks split at a paragraph boundary carry their trailing
+    // separator. Coalescing two such chunks into one flush must not emit the
+    // configured joiner again on top of that trailing separator.
+    const { flushes, coalescer } = createBlockCoalescerHarness({
+      minChars: 1,
+      maxChars: 200,
+      idleMs: 0,
+      joiner: "\n\n",
+    });
+
+    coalescer.enqueue({ text: "# Title\n\n" });
+    coalescer.enqueue({ text: "First paragraph.\n\n" });
+    await coalescer.flush({ force: true });
+
+    expect(flushes).toEqual(["# Title\n\nFirst paragraph.\n\n"]);
+    coalescer.stop();
+  });
+
+  it("still joins separator-free chunks with the configured joiner", async () => {
+    // Chunks without a trailing separator (e.g. sentence or size-based splits)
+    // must still be joined by the configured joiner.
+    const { flushes, coalescer } = createBlockCoalescerHarness({
+      minChars: 1,
+      maxChars: 200,
+      idleMs: 0,
+      joiner: "\n\n",
+    });
+
+    coalescer.enqueue({ text: "Para one." });
+    coalescer.enqueue({ text: "Para two." });
+    await coalescer.flush({ force: true });
+
+    expect(flushes).toEqual(["Para one.\n\nPara two."]);
+    coalescer.stop();
+  });
+
   it("merges compatible buffered text into following media payloads", async () => {
     const { flushes, coalescer } = createPayloadCoalescerHarness<{
       text?: string;

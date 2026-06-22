@@ -25,6 +25,21 @@ export function createBlockReplyCoalescer(params: {
   const joiner = config.joiner ?? "";
   const flushOnEnqueue = config.flushOnEnqueue === true;
 
+  // Join buffered text with a new chunk, suppressing the configured joiner when
+  // the buffered text already ends with it. Block-streamed chunks split at a
+  // paragraph boundary carry their trailing separator (#42106), so adding the
+  // joiner again would emit a doubled separator whenever two such chunks land
+  // in the same coalesced flush.
+  const joinBufferedText = (left: string, right: string): string => {
+    if (!left || !right) {
+      return `${left}${right}`;
+    }
+    if (joiner && left.endsWith(joiner)) {
+      return `${left}${right}`;
+    }
+    return `${left}${joiner}${right}`;
+  };
+
   let bufferText = "";
   let bufferReplyToId: ReplyPayload["replyToId"];
   let bufferAudioAsVoice: ReplyPayload["audioAsVoice"];
@@ -118,7 +133,7 @@ export function createBlockReplyCoalescer(params: {
 
   /** Merges buffered text into a media payload without changing media metadata. */
   const mergeBufferedTextWithMedia = (payload: ReplyPayload, text: string): ReplyPayload => {
-    const mergedText = text ? `${bufferText}${joiner}${text}` : bufferText;
+    const mergedText = text ? joinBufferedText(bufferText, text) : bufferText;
     const mergedPayload: ReplyPayload = {
       ...payload,
       text: mergedText,
@@ -192,7 +207,7 @@ export function createBlockReplyCoalescer(params: {
       startBufferFromPayload(payload);
     }
 
-    const nextText = bufferText ? `${bufferText}${joiner}${text}` : text;
+    const nextText = bufferText ? joinBufferedText(bufferText, text) : text;
     if (nextText.length > maxChars) {
       if (bufferText) {
         void flush({ force: true });

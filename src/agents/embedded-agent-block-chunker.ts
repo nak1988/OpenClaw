@@ -179,7 +179,16 @@ export class EmbeddedBlockChunker {
         const paragraphBreak = findNextParagraphBreak(source, fenceSpans, start, minChars);
         const paragraphLimit = Math.max(1, maxChars - reopenPrefix.length);
         if (paragraphBreak && paragraphBreak.index - start <= paragraphLimit) {
-          const chunk = `${reopenPrefix}${source.slice(start, paragraphBreak.index)}`;
+          // Keep the paragraph separator attached to the emitted chunk. A client
+          // that rebuilds the visible reply by concatenating successive streamed
+          // deliveries cannot otherwise tell a paragraph break from a hard
+          // size-based split once a flush boundary falls between them, so the
+          // blank line would be lost (#42106). The coalescer avoids emitting a
+          // duplicate separator when the buffered text already ends with one.
+          const chunk = `${reopenPrefix}${source.slice(
+            start,
+            paragraphBreak.index + paragraphBreak.length,
+          )}`;
           if (chunk.trim().length > 0) {
             emit(chunk);
           }
