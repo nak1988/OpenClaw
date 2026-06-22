@@ -191,7 +191,11 @@ describe("memory search config", () => {
     expect(resolved).toBeNull();
   });
 
-  it("defaults provider to openai when unspecified", () => {
+  // FIX #90787: When no provider is configured, default to "auto" so the
+  // embedding system can auto-select an available provider (e.g. gemini-embedding-001
+  // for users with Google AI Studio configured). Previously the default was "openai",
+  // which broke vector search for users without an OpenAI API key.
+  it("defaults provider to auto when unspecified", () => {
     const cfg = asConfig({
       agents: {
         defaults: {
@@ -202,17 +206,20 @@ describe("memory search config", () => {
       },
     });
     const resolved = resolveMemorySearchConfig(cfg, "main");
-    expect(resolved?.provider).toBe("openai");
-    expect(resolved?.model).toBe("text-embedding-3-small");
+    expect(resolved?.provider).toBe("auto");
+    expect(resolved?.model).toBe("");
     expect(resolved?.fallback).toBe("none");
     expect(resolved?.store.databasePath).toBe(resolveOpenClawAgentSqlitePath({ agentId: "main" }));
   });
 
-  it("normalizes legacy auto provider config to openai", () => {
+  // FIX #90787: Explicit "auto" config is now preserved as-is so the downstream
+  // embedding system can apply its auto-select logic. Previously it was resolved
+  // to "openai" at config time.
+  it("preserves explicit auto provider config", () => {
     const resolved = resolveMemorySearchConfig(configWithDefaultProvider("auto"), "main");
 
-    expect(resolved?.provider).toBe("openai");
-    expect(resolved?.model).toBe("text-embedding-3-small");
+    expect(resolved?.provider).toBe("auto");
+    expect(resolved?.model).toBe("");
   });
 
   it("resolves explicit concrete providers", () => {
