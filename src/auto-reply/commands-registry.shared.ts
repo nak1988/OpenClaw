@@ -672,7 +672,6 @@ export function buildBuiltinChatCommands(
           choices: ["off", "tokens", "full", "cost"],
         },
       ],
-      argsMenu: "auto",
     }),
     defineChatCommand({
       key: "stop",
