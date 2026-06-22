@@ -417,17 +417,30 @@ function describeMSTeamsMessageTool({
       : [],
     capabilities: enabled ? ["presentation"] : [],
     schema: enabled
-      ? {
-          actions: ["unpin"],
-          properties: {
-            pinnedMessageId: Type.Optional(
-              Type.String({
-                description:
-                  "Pinned message resource ID for unpin (from pin or list-pins, not the chat message ID).",
-              }),
-            ),
+      ? [
+          {
+            actions: ["unpin"],
+            properties: {
+              pinnedMessageId: Type.Optional(
+                Type.String({
+                  description:
+                    "Pinned message resource ID for unpin (from pin or list-pins, not the chat message ID).",
+                }),
+              ),
+            },
           },
-        }
+          {
+            actions: ["send"],
+            properties: {
+              topLevel: Type.Optional(
+                Type.Boolean({
+                  description:
+                    "Force a new root post in the channel (channel only; ignored for DMs/group chats). Omit or set false to use the configured replyStyle.",
+                }),
+              ),
+            },
+          },
+        ]
       : null,
   };
 }
@@ -785,6 +798,50 @@ export const msteamsPlugin: ChannelPlugin<ResolvedMSTeamsAccount, ProbeMSTeamsRe
                     channel: "msteams",
                     messageId: result.messageId,
                     ...(result.pendingUploadId ? { pendingUploadId: result.pendingUploadId } : {}),
+                  },
+                );
+              },
+            });
+          }
+          // Per-call `topLevel: true` opens a new root post / thread in a channel,
+          // bypassing the static channel `replyStyle` config. Only meaningful for
+          // plain-text sends — card/presentation sends are explicitly rejected because
+          // the established card path does not currently accept replyStyleOverride.
+          // Normal sends without topLevel fall through to the outbound adapter so
+          // media, payloads, chunking, hooks, and receipts stay on the established
+          // delivery path.
+          if (ctx.action === "send" && ctx.params.topLevel === true) {
+            if (presentation) {
+              return actionError(
+                "topLevel is not supported with presentation/card sends. " +
+                  "Use topLevel only with plain-text sends.",
+              );
+            }
+            return await runWithRequiredActionTarget({
+              actionLabel: "Send (top-level / new thread)",
+              toolParams: ctx.params,
+              run: async (to) => {
+                const { sendMessageMSTeams } = await loadMSTeamsChannelRuntime();
+                const result = await sendMessageMSTeams({
+                  cfg: ctx.cfg,
+                  to,
+                  text: resolveActionContent(ctx.params),
+                  mediaLocalRoots: ctx.mediaLocalRoots,
+                  mediaReadFile: ctx.mediaReadFile,
+                  replyStyleOverride: "top-level",
+                });
+                return jsonActionResultWithDetails(
+                  {
+                    ok: true,
+                    channel: "msteams",
+                    topLevel: true,
+                    messageId: result.messageId,
+                    conversationId: result.conversationId,
+                  },
+                  {
+                    ok: true,
+                    channel: "msteams",
+                    messageId: result.messageId,
                   },
                 );
               },
