@@ -618,6 +618,7 @@ export async function buildStatusText(params: BuildStatusTextParams): Promise<st
   });
   const runtimeSnapshotHasFallbackProvenance =
     !modelRefs.activeDiffers ||
+    fallbackState.active ||
     hasSessionAutoModelFallbackProvenance(sessionEntry) ||
     areRuntimeModelRefsEquivalent(modelRefs.active.label, modelRefs.selected.label, {
       config: cfg,
@@ -631,7 +632,10 @@ export async function buildStatusText(params: BuildStatusTextParams): Promise<st
       ? contextTokens
       : undefined;
   const statusRuntimeContextTokens = runtimeSnapshotHasFallbackProvenance
-    ? runtimeContextTokens
+    ? (runtimeContextTokens ??
+      (fallbackState.active && typeof contextTokens === "number" && contextTokens > 0
+        ? contextTokens
+        : undefined))
     : undefined;
   return buildStatusMessage({
     config: cfg,
