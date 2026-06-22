@@ -3174,7 +3174,7 @@ export async function dispatchReplyFromConfig(
                 // Suppress reasoning payloads — channels using this generic dispatch
                 // path (WhatsApp, web, etc.) do not have a dedicated reasoning lane.
                 // Telegram has its own dispatch path that handles reasoning splitting.
-                if (payload.isReasoning === true) {
+                if (payload.isReasoning === true && deliveryChannel !== "telegram") {
                   return;
                 }
                 // Accumulate block text for TTS generation after streaming.
@@ -3346,7 +3346,7 @@ export async function dispatchReplyFromConfig(
       throwIfDispatchOperationAborted();
       // Suppress reasoning payloads from channel delivery — channels using this
       // generic dispatch path do not have a dedicated reasoning lane.
-      if (reply.isReasoning === true) {
+      if (reply.isReasoning === true && deliveryChannel !== "telegram") {
         continue;
       }
       if (suppressDelivery && !shouldDeliverDespiteSourceReplySuppression(reply)) {
