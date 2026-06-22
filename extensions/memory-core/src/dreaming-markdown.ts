@@ -1,4 +1,5 @@
 // Memory Core plugin module implements dreaming markdown behavior.
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -88,7 +89,11 @@ export async function writeDailyDreamingPhaseBlock(params: {
       endMarker: markers.end,
       body,
     });
-    await fs.writeFile(inlinePath, withTrailingNewline(updated), "utf-8");
+    // Write atomically via temp file so a crash mid-write cannot truncate the
+    // daily memory file (read-modify-write on a non-atomic filesystem).
+    const inlineTmpPath = `${inlinePath}.tmp-${randomUUID()}`;
+    await fs.writeFile(inlineTmpPath, withTrailingNewline(updated), "utf-8");
+    await fs.rename(inlineTmpPath, inlinePath);
   }
 
   if (shouldWriteSeparate(params.storage)) {
@@ -105,7 +110,9 @@ export async function writeDailyDreamingPhaseBlock(params: {
       body,
       "",
     ].join("\n");
-    await fs.writeFile(reportPath, report, "utf-8");
+    const reportTmpPath = `${reportPath}.tmp-${randomUUID()}`;
+    await fs.writeFile(reportTmpPath, report, "utf-8");
+    await fs.rename(reportTmpPath, reportPath);
   }
 
   await appendMemoryHostEvent(params.workspaceDir, {
@@ -141,7 +148,9 @@ export async function writeDeepDreamingReport(params: {
   if (shouldWriteSeparate(params.storage)) {
     reportPath = resolveSeparateReportPath(params.workspaceDir, "deep", nowMs, params.timezone);
     await fs.mkdir(path.dirname(reportPath), { recursive: true });
-    await fs.writeFile(reportPath, `# Deep Sleep\n\n${body}\n`, "utf-8");
+    const reportTmpPath = `${reportPath}.tmp-${randomUUID()}`;
+    await fs.writeFile(reportTmpPath, `# Deep Sleep\n\n${body}\n`, "utf-8");
+    await fs.rename(reportTmpPath, reportPath);
   }
   await appendMemoryHostEvent(params.workspaceDir, {
     type: "memory.dream.completed",

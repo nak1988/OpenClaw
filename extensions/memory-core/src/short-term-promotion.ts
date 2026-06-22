@@ -225,6 +225,8 @@ export type RepairShortTermPromotionArtifactsResult = {
   changed: boolean;
   removedInvalidEntries: number;
   removedOverflowEntries: number;
+  /** Entries whose referenced daily memory file no longer exists on disk. */
+  removedDanglingRefs: number;
   rewroteStore: boolean;
   removedStaleLock: boolean;
 };
@@ -2671,6 +2673,7 @@ export async function repairShortTermPromotionArtifacts(params: {
   let rewroteStore = false;
   let removedInvalidEntries = 0;
   let removedOverflowEntries = 0;
+  let removedDanglingRefs = 0;
   let removedStaleLock = false;
 
   const lockKey = memoryCoreWorkspaceStateKey(workspaceDir);
@@ -2733,9 +2736,40 @@ export async function repairShortTermPromotionArtifacts(params: {
         entries: nextEntries,
       };
       removedOverflowEntries = enforceShortTermRecallStoreRetention(comparableStore);
+      // Remove entries whose referenced daily memory file no longer exists on
+      // disk. Dangling references can accumulate when files are deleted outside
+      // the dreaming pipeline (e.g. the #84882 silent-deletion scenario) and
+      // cause the promotion step to waste cycles trying to rehydrate entries
+      // that can never succeed.
+      removedDanglingRefs = 0;
+      const danglingKeys: string[] = [];
+      for (const [key, entry] of Object.entries(comparableStore.entries)) {
+        if (entry.source !== "memory" || !isShortTermMemoryPath(entry.path)) {
+          continue;
+        }
+        const sourcePaths = resolveShortTermSourcePathCandidates(workspaceDir, entry.path);
+        let sourceExists = false;
+        for (const sourcePath of sourcePaths) {
+          try {
+            await fs.access(sourcePath);
+            sourceExists = true;
+            break;
+          } catch {
+            // ENOENT or other error — try next candidate path
+          }
+        }
+        if (!sourceExists) {
+          danglingKeys.push(key);
+        }
+      }
+      for (const key of danglingKeys) {
+        delete comparableStore.entries[key];
+        removedDanglingRefs += 1;
+      }
       const needsRewrite =
         removedInvalidEntries > 0 ||
         removedOverflowEntries > 0 ||
+        removedDanglingRefs > 0 ||
         JSON.stringify(normalized.entries) !== JSON.stringify(comparableStore.entries);
       if (needsRewrite) {
         await writeStore(workspaceDir, {
@@ -2748,9 +2782,10 @@ export async function repairShortTermPromotionArtifacts(params: {
   });
 
   return {
-    changed: rewroteStore || removedStaleLock,
+    changed: rewroteStore || removedStaleLock || removedDanglingRefs > 0,
     removedInvalidEntries,
     removedOverflowEntries,
+    removedDanglingRefs,
     rewroteStore,
     removedStaleLock,
   };

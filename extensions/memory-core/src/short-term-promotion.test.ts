@@ -3048,6 +3048,76 @@ describe("short-term promotion", () => {
     });
   });
 
+  it("removes recall entries whose referenced daily memory file no longer exists on disk", async () => {
+    await withTempWorkspace(async (workspaceDir) => {
+      // Create a real daily memory file that will survive.
+      const memoryDir = path.join(workspaceDir, "memory");
+      await fs.mkdir(memoryDir, { recursive: true });
+      await fs.writeFile(
+        path.join(memoryDir, "2026-05-01.md"),
+        "Real file content\nfor dreaming ingestion.\n",
+        "utf-8",
+      );
+
+      // Seed the recall store with:
+      // - one entry referencing the real file (should survive)
+      // - one entry referencing a missing file (should be removed)
+      await testing.writeRawRecallStore(workspaceDir, {
+        version: 1,
+        updatedAt: "2026-05-02T00:00:00.000Z",
+        entries: {
+          healthy: {
+            key: "healthy",
+            path: "memory/2026-05-01.md",
+            startLine: 1,
+            endLine: 1,
+            source: "memory",
+            snippet: "Real file content",
+            recallCount: 3,
+            dailyCount: 0,
+            groundedCount: 0,
+            totalScore: 2.1,
+            maxScore: 0.85,
+            firstRecalledAt: "2026-05-02T00:00:00.000Z",
+            lastRecalledAt: "2026-05-02T00:00:00.000Z",
+            queryHashes: ["h1"],
+            recallDays: ["2026-05-02"],
+            conceptTags: [],
+          },
+          dangling: {
+            key: "dangling",
+            path: "memory/2026-04-15.md",
+            startLine: 1,
+            endLine: 1,
+            source: "memory",
+            snippet: "This file was silently deleted.",
+            recallCount: 1,
+            dailyCount: 0,
+            groundedCount: 0,
+            totalScore: 0.9,
+            maxScore: 0.5,
+            firstRecalledAt: "2026-04-15T00:00:00.000Z",
+            lastRecalledAt: "2026-04-15T00:00:00.000Z",
+            queryHashes: ["d1"],
+            recallDays: ["2026-04-15"],
+            conceptTags: [],
+          },
+        },
+      });
+
+      const repair = await repairShortTermPromotionArtifacts({ workspaceDir });
+
+      expect(repair.changed).toBe(true);
+      expect(repair.removedDanglingRefs).toBe(1);
+      expect(repair.rewroteStore).toBe(true);
+
+      const entries = await readRecallStoreEntries(workspaceDir);
+      expect(Object.keys(entries)).toHaveLength(1);
+      expect(entries.healthy).toBeDefined();
+      expect(entries.dangling).toBeUndefined();
+    });
+  });
+
   it("waits for an active short-term lock before repairing", async () => {
     await withTempWorkspace(async (workspaceDir) => {
       await testing.writeRawRecallStore(workspaceDir, {
