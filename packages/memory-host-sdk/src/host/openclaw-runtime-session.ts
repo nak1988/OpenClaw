@@ -15,6 +15,7 @@ export {
   onSessionTranscriptUpdate,
   parseUsageCountedSessionIdFromFileName,
   resolveSessionTranscriptsDirForAgent,
+  resolveTrustedInboundBareBody,
   stripInboundMetadata,
   stripInternalRuntimeContext,
 } from "./openclaw-runtime.js";

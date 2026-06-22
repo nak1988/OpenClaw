@@ -176,6 +176,8 @@ describe("user turn transcript persistence", () => {
       const recorder = createUserTurnTranscriptRecorder({
         input: {
           text: "display prompt",
+          bareBody: "trusted bare prompt",
+          inboundDecorated: true,
           media: [{ path: "/tmp/image.png", contentType: "image/png" }],
           timestamp: 123,
         },
@@ -196,6 +198,8 @@ describe("user turn transcript persistence", () => {
         content: "display prompt",
         provenance: { sourceChannel: "telegram" },
         timestamp: 123,
+        inboundDecorated: true,
+        bareBody: "trusted bare prompt",
         MediaPath: "/tmp/image.png",
         MediaType: "image/png",
       });
@@ -397,6 +401,8 @@ describe("user turn transcript persistence", () => {
         transcriptPath,
         input: {
           text: "secret prompt",
+          bareBody: "secret prompt",
+          inboundDecorated: true,
           idempotencyKey: "chat-run-1:user",
           provenance,
         },
@@ -406,13 +412,16 @@ describe("user turn transcript persistence", () => {
         transcriptPath,
         input: {
           text: "secret prompt",
+          bareBody: "secret prompt",
+          inboundDecorated: true,
           idempotencyKey: "chat-run-1:user",
           provenance,
         },
         beforeMessageWrite: runAgentHarnessBeforeMessageWriteHook,
       });
 
-      expect(readTranscriptMessages(transcriptPath)).toEqual([
+      const persistedMessages = readTranscriptMessages(transcriptPath);
+      expect(persistedMessages).toEqual([
         expect.objectContaining({
           role: "user",
           content: "[redacted by hook]",
@@ -420,6 +429,8 @@ describe("user turn transcript persistence", () => {
           provenance,
         }),
       ]);
+      expect(persistedMessages[0]).not.toHaveProperty("bareBody");
+      expect(persistedMessages[0]).not.toHaveProperty("inboundDecorated");
       expect(hookCalls).toBe(1);
     });
   });
