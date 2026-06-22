@@ -236,7 +236,7 @@ export async function getStatusSummary(
     resolveSessionModelRef,
   } = await loadStatusSummaryRuntimeModule();
   const cfg = options.config ?? getRuntimeConfig();
-  const contextSourceConfig =
+  const sourceConfig =
     options.sourceConfig !== undefined
       ? options.sourceConfig
       : projectConfigOntoRuntimeSourceSnapshot(cfg);
@@ -276,17 +276,21 @@ export async function getStatusSummary(
     return resolved;
   };
   const channelScopeConfig =
-    options.sourceConfig === undefined
-      ? { config: cfg }
-      : { config: cfg, activationSourceConfig: options.sourceConfig };
-  const needsChannelPlugins =
+    sourceConfig === cfg ? { config: cfg } : { config: cfg, activationSourceConfig: sourceConfig };
+  const needsChannelSummary =
+    includeChannelSummary &&
+    (await loadChannelPluginIdsModule().then(
+      ({ listConfiguredAnnounceChannelIdsForConfig }) =>
+        listConfiguredAnnounceChannelIdsForConfig(channelScopeConfig).length > 0,
+    ));
+  const needsLinkChannelContext =
     includeChannelSummary &&
     (await loadChannelPluginIdsModule().then(({ hasConfiguredChannelsForReadOnlyScope }) =>
       hasConfiguredChannelsForReadOnlyScope(channelScopeConfig),
     ));
-  const linkContext = needsChannelPlugins
+  const linkContext = needsLinkChannelContext
     ? await loadLinkChannelModule().then(({ resolveLinkChannelContext }) =>
-        resolveLinkChannelContext(cfg, { sourceConfig: options.sourceConfig }),
+        resolveLinkChannelContext(cfg, { sourceConfig }),
       )
     : null;
   const agentList = listGatewayAgentsBasic(cfg);
@@ -299,12 +303,12 @@ export async function getStatusSummary(
       everyMs: summary.everyMs,
     } satisfies HeartbeatStatus;
   });
-  const channelSummary = needsChannelPlugins
+  const channelSummary = needsChannelSummary
     ? await loadChannelSummaryModule().then(({ buildChannelSummary }) =>
         buildChannelSummary(cfg, {
           colorize: true,
           includeAllowFrom: true,
-          sourceConfig: options.sourceConfig,
+          sourceConfig,
         }),
       )
     : [];
@@ -336,7 +340,7 @@ export async function getStatusSummary(
   const configContextTokens =
     resolveContextTokensForModel({
       cfg,
-      sourceCfg: contextSourceConfig,
+      sourceCfg: sourceConfig,
       provider: resolved.provider ?? DEFAULT_PROVIDER,
       model: configModel,
       ...configModelContext,
@@ -392,7 +396,7 @@ export async function getStatusSummary(
         const contextTokens =
           resolveContextTokensForModel({
             cfg,
-            sourceCfg: contextSourceConfig,
+            sourceCfg: sourceConfig,
             provider: resolvedModel.provider,
             model,
             ...modelContext,

@@ -11,6 +11,8 @@ import { formatChannelStatusState } from "../channels/plugins/status-state.js";
 import type { ChannelPlugin } from "../channels/plugins/types.plugin.js";
 import type { ChannelAccountSnapshot } from "../channels/plugins/types.public.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
+import { listExplicitConfiguredChannelIdsForConfig } from "../plugins/channel-plugin-ids.js";
+import { resolveMissingOfficialExternalChannelPluginRepairHint } from "../plugins/official-external-plugin-repair-hints.js";
 import { DEFAULT_ACCOUNT_ID } from "../routing/session-key.js";
 import { formatTimeAgo } from "./format-time/format-relative.ts";
 
@@ -133,7 +135,9 @@ export async function buildChannelSummary(
 
   const plugins =
     options?.plugins ?? (await listChannelSummaryPlugins({ cfg: effective, sourceConfig }));
+  const visibleChannelIds = new Set<string>();
   for (const plugin of plugins) {
+    visibleChannelIds.add(plugin.id);
     const accountIds = plugin.config.listAccountIds(effective);
     const defaultAccountId =
       plugin.config.defaultAccountId?.(effective) ?? accountIds[0] ?? DEFAULT_ACCOUNT_ID;
@@ -235,6 +239,28 @@ export async function buildChannelSummary(
           ),
         );
       }
+    }
+  }
+
+  const missingHints = [
+    ...new Set([
+      ...listExplicitConfiguredChannelIdsForConfig(sourceConfig),
+      ...listExplicitConfiguredChannelIdsForConfig(effective),
+    ]),
+  ]
+    .filter((channelId) => !visibleChannelIds.has(channelId))
+    .map((channelId) =>
+      resolveMissingOfficialExternalChannelPluginRepairHint({
+        config: effective,
+        activationSourceConfig: sourceConfig,
+        channelId,
+      }),
+    )
+    .filter((hint): hint is NonNullable<typeof hint> => Boolean(hint));
+  if (missingHints.length > 0) {
+    lines.push("Missing official external plugins:");
+    for (const hint of missingHints) {
+      lines.push(`  - ${hint.label}: ${hint.repairHint}`);
     }
   }
 

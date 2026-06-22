@@ -445,8 +445,8 @@ export function listConfiguredAnnounceChannelIdsForConfig(params: {
   env?: NodeJS.ProcessEnv;
   manifestRecords?: readonly PluginManifestRecord[];
 }): string[] {
-  const disabledChannelIds = new Set(listExplicitlyDisabledChannelIdsForConfig(params.config));
   const trustConfig = params.activationSourceConfig ?? params.config;
+  const disabledChannelIds = new Set(listExplicitlyDisabledChannelIdsForConfig(trustConfig));
   const normalizedConfig = normalizePluginsConfig(trustConfig.plugins);
   const policy = resolveConfiguredChannelPresencePolicy({
     config: params.config,
@@ -465,7 +465,7 @@ export function listConfiguredAnnounceChannelIdsForConfig(params: {
       )
       .map((entry) => entry.channelId),
   );
-  const explicitChannelIds = listExplicitConfiguredChannelIdsForConfig(params.config).filter(
+  const explicitChannelIds = listExplicitConfiguredChannelIdsForConfig(trustConfig).filter(
     (channelId) =>
       normalizedConfig.enabled &&
       !normalizedConfig.deny.includes(channelId) &&

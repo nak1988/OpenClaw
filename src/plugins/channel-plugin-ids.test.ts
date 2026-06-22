@@ -3436,6 +3436,25 @@ describe("listConfiguredChannelIdsForReadOnlyScope", () => {
     ).toStrictEqual(["clickclack"]);
   });
 
+  it("uses activation source config for announce-only external channel declarations", () => {
+    expect(
+      listConfiguredAnnounceChannelIdsForConfig({
+        config: {
+          channels: {},
+        } as OpenClawConfig,
+        activationSourceConfig: {
+          channels: {
+            feishu: {
+              appId: "cli_xxx",
+            },
+          },
+        } as OpenClawConfig,
+        workspaceDir: "/tmp",
+        env: {} as NodeJS.ProcessEnv,
+      }),
+    ).toEqual(["feishu"]);
+  });
+
   it("does not announce ownerless explicit channels suppressed by plugin policy", () => {
     const ownerlessChannelConfig = {
       channels: {
