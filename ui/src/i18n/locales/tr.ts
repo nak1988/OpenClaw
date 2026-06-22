@@ -301,6 +301,7 @@ export const tr: TranslationMap = {
       agentJobsSubtitle: "Scheduled jobs targeting this agent.",
       noJobs: "No jobs assigned.",
       runNow: "Run Now",
+      jobId: "ID",
     },
     files: {
       emptyDraft: "Empty draft",
@@ -1697,6 +1698,7 @@ export const tr: TranslationMap = {
       run: "Çalıştır",
       history: "Geçmiş",
       remove: "Kaldır",
+      id: "ID",
     },
     jobDetail: {
       system: "Sistem",
@@ -1708,6 +1710,8 @@ export const tr: TranslationMap = {
     },
     jobState: {
       status: "Durum",
+      running: "Running",
+      notRunning: "Not running",
       next: "Sonraki",
       last: "Son",
     },
