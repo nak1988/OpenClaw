@@ -533,6 +533,14 @@ function removeQueuedSystemEventHandle(
   }
 }
 
+function isRecurringAgentTurnJob(job: CronJob): boolean {
+  return job.schedule.kind !== "at" && job.payload.kind === "agentTurn";
+}
+
+function shouldDisableRecurringAgentJobForBillingSafety(job: CronJob): boolean {
+  return isRecurringAgentTurnJob(job) && job.state.lastErrorReason === "billing";
+}
+
 function shouldRetryDisabledHeartbeatOneShot(
   job: CronJob,
   result: { status: CronRunStatus; error?: string },
@@ -756,6 +764,20 @@ export function applyJobResult(
 
   const shouldDelete =
     job.schedule.kind === "at" && job.deleteAfterRun === true && result.status === "ok";
+  if (shouldDisableRecurringAgentJobForBillingSafety(job)) {
+    job.enabled = false;
+    job.state.nextRunAtMs = undefined;
+    state.deps.log.warn(
+      {
+        jobId: job.id,
+        jobName: job.name,
+        lastErrorReason: job.state.lastErrorReason,
+        consecutiveErrors: job.state.consecutiveErrors,
+      },
+      "cron: disabling recurring agent job after billing error",
+    );
+    return shouldDelete;
+  }
   const retryDisabledHeartbeatOneShot = shouldRetryDisabledHeartbeatOneShot(job, result);
 
   if (!shouldDelete) {
