@@ -1,10 +1,12 @@
-/** Preflights local model-provider endpoints before scheduled cron runner startup. */
 import { normalizeProviderId } from "@openclaw/model-catalog-core/provider-id";
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
+import { isNonSecretApiKeyMarker } from "../../agents/model-auth-markers.js";
+/** Preflights local model-provider endpoints before scheduled cron runner startup. */
 import type { ModelProviderConfig } from "../../config/types.models.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { fetchWithSsrFGuard } from "../../infra/net/fetch-guard.js";
 import type { SsrFPolicy } from "../../infra/net/ssrf.js";
+import { resolveApiKeyForProvider } from "../../plugin-sdk/provider-auth-runtime.js";
 
 const PREFLIGHT_CACHE_TTL_MS = 5 * 60_000;
 const PREFLIGHT_TIMEOUT_MS = 2_500;
@@ -129,10 +131,14 @@ function formatUnavailableReason(params: {
   baseUrl: string;
   error: unknown;
 }): string {
+  const errorMessage = String(params.error).replace(
+    /Authorization: Bearer\s+\S+/gi,
+    "Authorization: Bearer [REDACTED]",
+  );
   return [
     `Agent cron job uses ${params.provider}/${params.model} but the local provider endpoint is not reachable at ${params.baseUrl}.`,
     `Skipping this cron run; OpenClaw will retry the provider preflight on a later scheduled run.`,
-    `Last error: ${String(params.error)}`,
+    `Last error: ${errorMessage}`,
   ].join(" ");
 }
 
@@ -160,10 +166,14 @@ function buildUnavailableResult(params: {
 async function probeLocalProviderEndpoint(params: {
   api: PreflightApi;
   baseUrl: string;
+  apiKey?: string;
 }): Promise<void> {
+  const headers: Record<string, string> | undefined = params.apiKey
+    ? { Authorization: `Bearer ${params.apiKey}` }
+    : undefined;
   const { response, release } = await fetchWithSsrFGuard({
     url: buildProbeUrl(params.api, params.baseUrl),
-    init: { method: "GET" },
+    init: { method: "GET", ...(headers ? { headers } : {}) },
     policy: buildLocalProviderSsrFPolicy(params.baseUrl),
     timeoutMs: PREFLIGHT_TIMEOUT_MS,
     auditContext: "cron-model-provider-preflight",
@@ -183,6 +193,8 @@ export async function preflightCronModelProvider(params: {
   cfg: OpenClawConfig;
   provider: string;
   model: string;
+  agentDir?: string;
+  workspaceDir?: string;
   nowMs?: number;
 }): Promise<CronModelProviderPreflightResult> {
   const providerConfig = resolveProviderConfig(params.cfg, params.provider);
@@ -214,9 +226,46 @@ export async function preflightCronModelProvider(params: {
     });
   }
 
+  // Auth resolution for preflight probe
+  let resolvedApiKey: string | undefined;
+
+  // 1. Check request.auth config override (user-specified token takes highest precedence)
+  if (providerConfig?.request?.auth?.mode === "authorization-bearer") {
+    const requestToken = providerConfig.request.auth.token;
+    if (typeof requestToken === "string") {
+      resolvedApiKey = requestToken;
+    }
+  }
+
+  // 2. Fall through to resolveApiKeyForProvider (full credential chain)
+  if (!resolvedApiKey) {
+    try {
+      const resolved = await resolveApiKeyForProvider({
+        provider: params.provider,
+        cfg: params.cfg,
+        agentDir: params.agentDir,
+        workspaceDir: params.workspaceDir,
+      });
+      if (
+        resolved.apiKey &&
+        resolved.mode !== "oauth" &&
+        !isNonSecretApiKeyMarker(resolved.apiKey)
+      ) {
+        resolvedApiKey = resolved.apiKey;
+      }
+    } catch {
+      // Missing credentials is non-fatal for preflight
+      // The model runner will produce a proper auth error
+    }
+  }
+
   let result: EndpointPreflightResult;
   try {
-    await probeLocalProviderEndpoint({ api, baseUrl });
+    await probeLocalProviderEndpoint({
+      api,
+      baseUrl,
+      apiKey: resolvedApiKey,
+    });
     result = { status: "available" };
   } catch (error) {
     result = { status: "unavailable", error };
