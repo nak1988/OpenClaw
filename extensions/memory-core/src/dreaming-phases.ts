@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   buildSessionEntry,
+  isPrimarySessionTranscriptFileName,
   listSessionFilesForAgent,
   loadSessionTranscriptClassificationForAgent,
   normalizeSessionTranscriptPathForComparison,
@@ -858,6 +859,11 @@ async function collectSessionIngestionBatches(params: {
           };
     for (const absolutePath of files) {
       if (isCheckpointSessionTranscriptPath(absolutePath)) {
+        continue;
+      }
+      // Archive transcripts (reset/deleted) are excluded from the dreaming corpus
+      // but stay accessible via listSessionFilesForAgent for memory_search/QMD.
+      if (!isPrimarySessionTranscriptFileName(path.basename(absolutePath))) {
         continue;
       }
       const normalizedPath = normalizeSessionTranscriptPathForComparison(absolutePath);

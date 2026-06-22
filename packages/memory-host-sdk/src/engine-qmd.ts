@@ -13,6 +13,7 @@ export {
   type SessionTranscriptClassification,
 } from "./host/session-files.js";
 export {
+  isPrimarySessionTranscriptFileName,
   isSessionArchiveArtifactName,
   isUsageCountedSessionTranscriptFileName,
   parseUsageCountedSessionIdFromFileName,
