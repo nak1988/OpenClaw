@@ -9,6 +9,8 @@ import type {
 } from "../../../packages/gateway-protocol/src/index.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import type { CallGatewayOptions } from "../../gateway/call.js";
+import { dropPreSessionStartAnnouncePairs } from "../../gateway/chat-display-projection.js";
+import { resolveSessionFamilyTranscriptReadTargets } from "../../gateway/session-history-family.js";
 import type {
   ReadSessionMessagesAsyncOptions,
   SessionTranscriptReadScope,
@@ -133,6 +135,7 @@ async function handleChatHistory(params: Record<string, unknown>): Promise<{
   sessionKey: string;
   sessionId: string | undefined;
   messages: unknown[];
+  includeFamily?: boolean;
   thinkingLevel?: string;
   fastMode?: FastMode;
   verboseLevel?: string;
@@ -159,31 +162,53 @@ async function handleChatHistory(params: Record<string, unknown>): Promise<{
   const requested = typeof limit === "number" ? limit : defaultLimit;
   const max = Math.min(hardMax, requested);
   const maxHistoryBytes = rt.getMaxChatHistoryMessagesBytes();
-  const sessionEntry =
-    typeof entry?.sessionId === "string"
-      ? {
-          sessionId: entry.sessionId,
-          ...(typeof entry.sessionFile === "string" ? { sessionFile: entry.sessionFile } : {}),
-        }
-      : undefined;
+  const includeFamilyHistory = params.includeFamily === true;
+  const transcriptTargets = await resolveSessionFamilyTranscriptReadTargets({
+    entry,
+    sessionId,
+    storePath,
+    agentId: sessionAgentId,
+    includeFamily: includeFamilyHistory,
+  });
 
   const localMessages =
-    sessionId && storePath
-      ? await rt.readSessionMessagesAsync(
-          {
-            agentId: sessionAgentId,
-            sessionEntry,
-            sessionId,
-            sessionKey,
-            storePath,
-          },
-          {
-            mode: "recent",
-            maxMessages: max,
-            maxBytes: Math.max(maxHistoryBytes * 2, 1024 * 1024),
-            allowResetArchiveFallback: true,
-          },
-        )
+    transcriptTargets.length > 0 && storePath
+      ? (
+          await Promise.all(
+            transcriptTargets.map(async (target) => {
+              const sessionEntry =
+                target.useStoreEntryFallback && typeof entry?.sessionId === "string"
+                  ? {
+                      sessionId: entry.sessionId,
+                      ...(typeof entry.sessionFile === "string"
+                        ? { sessionFile: entry.sessionFile }
+                        : {}),
+                    }
+                  : undefined;
+              const messages = await rt.readSessionMessagesAsync(
+                {
+                  agentId: sessionAgentId,
+                  ...(sessionEntry ? { sessionEntry, sessionKey } : {}),
+                  ...(target.sessionFile ? { sessionFile: target.sessionFile } : {}),
+                  sessionId: target.sessionId,
+                  storePath,
+                },
+                {
+                  mode: "recent",
+                  maxMessages: max,
+                  maxBytes: Math.max(maxHistoryBytes * 2, 1024 * 1024),
+                  allowResetArchiveFallback: true,
+                },
+              );
+              return dropPreSessionStartAnnouncePairs(
+                messages,
+                target.applySessionStartedAtFilter && typeof entry?.sessionStartedAt === "number"
+                  ? entry.sessionStartedAt
+                  : undefined,
+              );
+            }),
+          )
+        ).flat()
       : [];
 
   const rawMessages = rt.augmentChatHistoryWithCliSessionImports({
@@ -214,6 +239,7 @@ async function handleChatHistory(params: Record<string, unknown>): Promise<{
     sessionKey,
     sessionId,
     messages: bounded.messages,
+    includeFamily: includeFamilyHistory,
     thinkingLevel: entry?.thinkingLevel as string | undefined,
     fastMode: normalizeFastMode(entry?.fastMode),
     verboseLevel: entry?.verboseLevel as string | undefined,
