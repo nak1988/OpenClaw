@@ -21,6 +21,7 @@ import {
 } from "../infra/exec-wrapper-resolution.js";
 import { sameFileIdentity } from "../infra/fs-safe-advanced.js";
 import { parseInlineOptionToken } from "../infra/inline-option-token.js";
+import { resolveNodeShellCommand } from "../infra/node-shell.js";
 import {
   advancePosixInlineOptionScan,
   POSIX_INLINE_COMMAND_FLAGS,
@@ -1325,7 +1326,8 @@ export function buildSystemRunApprovalPlan(params: {
   if (command.argv.length === 0) {
     return { ok: false, message: "command required" };
   }
-  if (command.shellPayload === null && isBlockedShellWrapperCommand(command.argv)) {
+  const shellResolvedArgv = resolveNodeShellCommand(command.argv).argv;
+  if (command.shellPayload === null && isBlockedShellWrapperCommand(shellResolvedArgv)) {
     return {
       ok: false,
       message: "SYSTEM_RUN_DENIED: approval cannot safely bind this interpreter/runtime command",
@@ -1333,7 +1335,7 @@ export function buildSystemRunApprovalPlan(params: {
   }
   const hardening = hardenApprovedExecutionPaths({
     approvedByAsk: true,
-    argv: command.argv,
+    argv: shellResolvedArgv,
     shellCommand: command.shellPayload,
     cwd: normalizeNullableString(params.cwd) ?? undefined,
   });
