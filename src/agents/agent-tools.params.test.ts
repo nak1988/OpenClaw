@@ -10,7 +10,6 @@ import {
   normalizeFileToolPathParam,
   normalizeHallucinatedOfficePathExtension,
   stripMalformedXmlArgValueSuffix,
-  normalizeHallucinatedOfficePathExtension,
   wrapToolParamValidation,
 } from "./agent-tools.params.js";
 
