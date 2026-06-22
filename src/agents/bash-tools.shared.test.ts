@@ -7,7 +7,12 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deriveSessionName, readEnvInt, resolveSandboxWorkdir } from "./bash-tools.shared.js";
+import {
+  deriveSessionName,
+  readEnvInt,
+  resolveSandboxWorkdir,
+  resolveWorkdir,
+} from "./bash-tools.shared.js";
 
 async function withTempDir(run: (dir: string) => Promise<void>) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "openclaw-bash-workdir-"));
@@ -142,5 +147,28 @@ describe("deriveSessionName", () => {
       expect(typeof label).toBe("string");
       expect(elapsedMs).toBeLessThan(100);
     }
+  });
+});
+
+describe("resolveWorkdir", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("expands tilde using the OS home instead of OPENCLAW_HOME", async () => {
+    await withTempDir(async (root) => {
+      const osHome = path.join(root, "os-home");
+      const openclawHome = path.join(root, "openclaw-home");
+      const workspace = path.join(osHome, "workspace");
+      await mkdir(workspace, { recursive: true });
+      await mkdir(openclawHome, { recursive: true });
+      vi.stubEnv("HOME", osHome);
+      vi.stubEnv("OPENCLAW_HOME", openclawHome);
+
+      const warnings: string[] = [];
+
+      expect(resolveWorkdir("~/workspace", warnings)).toBe(workspace);
+      expect(warnings).toStrictEqual([]);
+    });
   });
 });
