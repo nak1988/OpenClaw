@@ -65,10 +65,14 @@ function createAgentRuntime(payloads: Array<Record<string, unknown>>) {
       sessionStore[params.sessionKey] = { ...params.entry };
     },
   );
-  const runEmbeddedAgent = vi.fn(async () => ({
-    payloads,
-    meta: { durationMs: 12, aborted: false },
-  }));
+  const runEmbeddedAgent = vi.fn(
+    async (
+      _args: EmbeddedAgentArgs & { onBlockReply?: (payload: Record<string, unknown>) => void },
+    ) => ({
+      payloads,
+      meta: { durationMs: 12, aborted: false },
+    }),
+  );
   const resolveAgentDir = vi.fn((_cfg: CoreConfig, agentId: string) => {
     return `/tmp/openclaw/agents/${agentId}`;
   });
