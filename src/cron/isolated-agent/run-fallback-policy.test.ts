@@ -33,7 +33,7 @@ function makeConfig(fallbacks?: string[]): OpenClawConfig {
 }
 
 describe("resolveCronFallbacksOverride", () => {
-  it("keeps configured fallbacks for cron payload model overrides", () => {
+  it("treats payload model overrides as strict when no payload fallbacks are provided", () => {
     expect(
       resolveCronFallbacksOverride({
         cfg: makeConfig(["openai/gpt-5.4", "google/gemini-3-pro"]),
@@ -45,7 +45,7 @@ describe("resolveCronFallbacksOverride", () => {
           model: "google/gemini-2.0-flash",
         }),
       }),
-    ).toEqual(["openai/gpt-5.4", "google/gemini-3-pro"]);
+    ).toStrictEqual([]);
   });
 
   it("returns an empty override for payload model overrides without configured fallbacks", () => {
@@ -337,7 +337,7 @@ describe("resolveCronFallbacksOverride", () => {
     ).toStrictEqual([]);
   });
 
-  it("keeps payload model overrides on the configured model fallback policy", () => {
+  it("treats payload model overrides as strict even when default fallbacks are configured", () => {
     expect(
       resolveCronFallbacksOverride({
         cfg: {
@@ -363,7 +363,7 @@ describe("resolveCronFallbacksOverride", () => {
           model: "google/gemini-3-pro",
         }),
       }),
-    ).toEqual(["openai/gpt-5.4"]);
+    ).toStrictEqual([]);
   });
 
   it("leaves the default model path to the fallback runner when no payload model is set", () => {

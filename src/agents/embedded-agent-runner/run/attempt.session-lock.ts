@@ -919,17 +919,11 @@ function waitForSessionFileOwnerRelease(params: {
     };
     const timeoutMs = resolveSessionFileOwnerWaitTimeoutMs(params.timeoutMs);
     if (timeoutMs !== undefined) {
-      waiter.timer = setTimeout(
-        () => {
-          waiter.reject(
-            new EmbeddedAttemptSessionFileOwnerTimeoutError(
-              params.sessionFile,
-              timeoutMs,
-            ),
-          );
-        },
-        timeoutMs,
-      );
+      waiter.timer = setTimeout(() => {
+        waiter.reject(
+          new EmbeddedAttemptSessionFileOwnerTimeoutError(params.sessionFile, timeoutMs),
+        );
+      }, timeoutMs);
       waiter.timer.unref?.();
     }
     if (params.signal) {
@@ -1021,6 +1015,12 @@ function pruneOwnedSessionFileWriteHistory(
   }
   const oldestFenceGeneration = Math.min(...history.activeFenceGenerations.values());
   history.writes = history.writes.filter((write) => write.generation > oldestFenceGeneration);
+}
+
+export function recordPostCompactionSessionFileWrite(sessionFile: string): void {
+  const sessionFileKey = resolveSessionFileFenceKey(sessionFile);
+  const fingerprint = readSessionFileFingerprintSync(sessionFile);
+  recordOwnedSessionFileWrite(sessionFileKey, fingerprint);
 }
 
 function recordOwnedSessionFileWrite(

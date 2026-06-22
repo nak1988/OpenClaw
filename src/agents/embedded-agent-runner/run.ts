@@ -172,6 +172,7 @@ import {
   shouldWarnEmbeddedRunStageSummary,
 } from "./run/attempt-stage-timing.js";
 import { forgetPromptBuildDrainCacheForRun } from "./run/attempt.prompt-helpers.js";
+import { recordPostCompactionSessionFileWrite } from "./run/attempt.session-lock.js";
 import { createEmbeddedRunAuthController } from "./run/auth-controller.js";
 import { resolveAuthProfileFailureReason } from "./run/auth-profile-failure-policy.js";
 import { runEmbeddedAttemptWithBackend } from "./run/backend.js";
@@ -2513,6 +2514,7 @@ async function runEmbeddedAgentInternal(
               }
               if (timeoutCompactResult.compacted) {
                 adoptCompactionTranscript(timeoutCompactResult);
+                recordPostCompactionSessionFileWrite(activeSessionFile);
               }
               await runOwnsCompactionAfterHook("timeout recovery", timeoutCompactResult);
               if (timeoutCompactResult.compacted) {
@@ -2750,6 +2752,7 @@ async function runEmbeddedAgentInternal(
               }
               if (compactResult.compacted) {
                 adoptCompactionTranscript(compactResult);
+                recordPostCompactionSessionFileWrite(activeSessionFile);
                 if (
                   typeof compactResult.result?.tokensAfter === "number" &&
                   Number.isFinite(compactResult.result.tokensAfter) &&
