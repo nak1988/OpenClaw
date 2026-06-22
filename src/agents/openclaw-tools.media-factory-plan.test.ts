@@ -289,7 +289,7 @@ describe("optional media tool factory planning", () => {
     ).toBe(true);
   });
 
-  it("does not plan the image tool from the default snapshot for an explicit workspace", () => {
+  it("plans the image tool from the default snapshot for an explicit workspace", () => {
     const config: OpenClawConfig = {};
     installSnapshot(config, [
       createPlugin({
@@ -306,7 +306,7 @@ describe("optional media tool factory planning", () => {
         workspaceDir: "/workspace/a",
         authStore: createAuthStore(["media-owner"]),
       }).image,
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("plans the image tool from bundled provider auth for an explicit workspace", async () => {
