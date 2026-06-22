@@ -108,6 +108,11 @@ import {
 } from "../../agent-tool-definition-adapter.js";
 import { recordStructuredReplayTrustForToolCall } from "../../agent-tools.before-tool-call.js";
 import {
+  detectToolHookExternalContentProvenance,
+  mergeToolHookExternalContentProvenance,
+  type HookContext,
+} from "../../agent-tools.before-tool-call.js";
+import {
   createOpenClawCodingTools,
   resolveProcessToolScopeKey,
   resolveToolLoopDetectionConfig,
@@ -1245,6 +1250,26 @@ export async function runEmbeddedAttempt(
         : undefined;
     const toolSearchTargetTranscriptProjections: ToolSearchTargetTranscriptProjection[] = [];
     const cronCreatorToolAllowlist: CronCreatorToolAllowlistEntry[] = [];
+    const initialToolHookExternalContent = detectToolHookExternalContentProvenance([params.prompt]);
+    const catalogToolHookContext: HookContext = {
+      agentId: sessionAgentId,
+      config: params.config,
+      cwd: effectiveCwd,
+      sessionKey: sandboxSessionKey,
+      sessionId: params.sessionId,
+      runId: params.runId,
+      channelId: params.currentChannelId,
+      trace: runTrace,
+      loopDetection: resolveToolLoopDetectionConfig({
+        cfg: params.config,
+        agentId: sessionAgentId,
+      }),
+      ...(initialToolHookExternalContent
+        ? { externalContent: initialToolHookExternalContent }
+        : {}),
+      onToolOutcome: params.onToolOutcome,
+      allocateToolOutcomeOrdinal: params.allocateToolOutcomeOrdinal,
+    };
     const toolsRaw = !shouldConstructTools
       ? []
       : (() => {
@@ -1340,6 +1365,7 @@ export async function runEmbeddedAttempt(
             onToolOutcome: params.onToolOutcome,
             allocateToolOutcomeOrdinal: params.allocateToolOutcomeOrdinal,
             skillsSnapshot: skillsSnapshotForRun,
+            beforeToolCallHookContext: catalogToolHookContext,
             onYield: (message) => {
               yieldDetected = true;
               yieldMessage = message;
@@ -1650,22 +1676,6 @@ export async function runEmbeddedAttempt(
     });
     const uncompactedEffectiveTools = [...uncompactedToolSchemaProjection.tools];
     let effectiveTools = uncompactedEffectiveTools;
-    const catalogToolHookContext = {
-      agentId: sessionAgentId,
-      config: params.config,
-      cwd: effectiveCwd,
-      sessionKey: sandboxSessionKey,
-      sessionId: params.sessionId,
-      runId: params.runId,
-      channelId: params.currentChannelId,
-      trace: runTrace,
-      loopDetection: resolveToolLoopDetectionConfig({
-        cfg: params.config,
-        agentId: sessionAgentId,
-      }),
-      onToolOutcome: params.onToolOutcome,
-      allocateToolOutcomeOrdinal: params.allocateToolOutcomeOrdinal,
-    };
     const codeModeTools = codeModeControlsEnabledForRun
       ? createCodeModeTools({
           config: params.config,
@@ -3942,6 +3952,17 @@ export async function runEmbeddedAttempt(
         const promptBeforePromptBuildHooks = effectivePrompt;
         const promptBuildPrependContext = hookResult?.prependContext;
         const promptBuildAppendContext = hookResult?.appendContext;
+        const promptBuildExternalContent = detectToolHookExternalContentProvenance([
+          promptBuildPrependContext,
+          promptBuildAppendContext,
+          hookResult?.systemPrompt,
+          hookResult?.prependSystemContext,
+          hookResult?.appendSystemContext,
+        ]);
+        catalogToolHookContext.externalContent = mergeToolHookExternalContentProvenance(
+          catalogToolHookContext.externalContent,
+          promptBuildExternalContent,
+        );
         const hasPromptBuildContext =
           Boolean(promptBuildPrependContext?.trim()) || Boolean(promptBuildAppendContext?.trim());
         {
@@ -4236,6 +4257,18 @@ export async function runEmbeddedAttempt(
               ? { currentUserTimestamp: preparedUserTurnMessage.timestamp }
               : {}),
           });
+          const currentPromptExternalContent = detectToolHookExternalContentProvenance([
+            promptForModel,
+            messagesForCurrentPrompt,
+            hookMessagesForCurrentPrompt,
+          ]);
+          const mergedPromptExternalContent = mergeToolHookExternalContentProvenance(
+            catalogToolHookContext.externalContent,
+            currentPromptExternalContent,
+          );
+          if (mergedPromptExternalContent) {
+            catalogToolHookContext.externalContent = mergedPromptExternalContent;
+          }
           if (systemPromptReport) {
             systemPromptReport.currentTurn = {
               ...(params.currentInboundEventKind ? { kind: params.currentInboundEventKind } : {}),
