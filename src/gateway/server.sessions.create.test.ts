@@ -593,3 +593,158 @@ test("sessions.create can start the first agent turn from an initial task", asyn
 
   ws.close();
 });
+
+test("sessions.create without key reuses existing active dashboard session", async () => {
+  await createSessionStoreDir();
+  const existingKey = "agent:ops:dashboard:existing-session";
+  await writeSessionStore({
+    agentId: "ops",
+    entries: {
+      [existingKey]: sessionStoreEntry("sess-existing", {
+        updatedAt: 1000,
+        label: "Existing Dashboard",
+      }),
+    },
+  });
+
+  const created = await directSessionReq<{
+    key?: string;
+    sessionId?: string;
+    entry?: { label?: string };
+  }>("sessions.create", {
+    agentId: "ops",
+  });
+
+  expect(created.ok).toBe(true);
+  expect(created.payload?.key).toBe(existingKey);
+  expect(created.payload?.sessionId).toBe("sess-existing");
+  expect(created.payload?.entry?.label).toBe("Existing Dashboard");
+});
+
+test("sessions.create without key creates new dashboard session when none exists", async () => {
+  await createSessionStoreDir();
+
+  const created = await directSessionReq<{
+    key?: string;
+  }>("sessions.create", {
+    agentId: "ops",
+  });
+
+  expect(created.ok).toBe(true);
+  expect(created.payload?.key).toMatch(/^agent:ops:dashboard:/);
+});
+
+test("sessions.create without key creates new dashboard session when existing ones have endedAt", async () => {
+  await createSessionStoreDir();
+  await writeSessionStore({
+    agentId: "ops",
+    entries: {
+      "agent:ops:dashboard:ended": sessionStoreEntry("sess-ended", {
+        updatedAt: 1000,
+        endedAt: 500,
+        label: "Ended Dashboard",
+      }),
+    },
+  });
+
+  const created = await directSessionReq<{
+    key?: string;
+  }>("sessions.create", {
+    agentId: "ops",
+  });
+
+  expect(created.ok).toBe(true);
+  expect(created.payload?.key).toMatch(/^agent:ops:dashboard:/);
+  expect(created.payload?.key).not.toBe("agent:ops:dashboard:ended");
+});
+
+test("sessions.create with label creates new dashboard session when active dashboard exists", async () => {
+  await createSessionStoreDir();
+  await writeSessionStore({
+    agentId: "ops",
+    entries: {
+      "agent:ops:dashboard:existing": sessionStoreEntry("sess-existing", {
+        updatedAt: 1000,
+        label: "Existing Dashboard",
+      }),
+    },
+  });
+
+  const created = await directSessionReq<{
+    key?: string;
+    sessionId?: string;
+    entry?: { label?: string };
+  }>("sessions.create", {
+    agentId: "ops",
+    label: "New Chat",
+  });
+
+  expect(created.ok).toBe(true);
+  expect(created.payload?.key).toMatch(/^agent:ops:dashboard:/);
+  expect(created.payload?.key).not.toBe("agent:ops:dashboard:existing");
+});
+
+test("sessions.create with task creates new dashboard session when active dashboard exists", async () => {
+  await createSessionStoreDir();
+  await writeSessionStore({
+    agentId: "ops",
+    entries: {
+      "agent:ops:dashboard:existing": sessionStoreEntry("sess-existing", {
+        updatedAt: 1000,
+        label: "Existing Dashboard",
+      }),
+    },
+  });
+  testState.agentsConfig = { list: [{ id: "ops", default: true }] };
+  const { ws } = await openClient();
+
+  const created = await rpcReq<{
+    key?: string;
+    sessionId?: string;
+    runStarted?: boolean;
+    runId?: string;
+  }>(ws, "sessions.create", {
+    agentId: "ops",
+    task: "new task from reconnect",
+  });
+
+  expect(created.ok).toBe(true);
+  expect(created.payload?.key).toMatch(/^agent:ops:dashboard:/);
+  expect(created.payload?.key).not.toBe("agent:ops:dashboard:existing");
+  expect(created.payload?.runStarted).toBe(true);
+
+  ws.close();
+});
+
+test("sessions.create with parentSessionKey and emitCommandHooks creates new dashboard session when active dashboard exists", async () => {
+  await createSessionStoreDir();
+  await writeSessionStore({
+    agentId: "ops",
+    entries: {
+      "agent:ops:dashboard:existing": sessionStoreEntry("sess-existing", {
+        updatedAt: 1000,
+        label: "Existing Dashboard",
+      }),
+      "agent:ops:main": sessionStoreEntry("sess-main", {
+        label: "Main Session",
+      }),
+    },
+  });
+  testState.agentsConfig = { list: [{ id: "ops", default: true }] };
+  const { ws } = await openClient();
+
+  const created = await rpcReq<{
+    key?: string;
+    sessionId?: string;
+  }>(ws, "sessions.create", {
+    agentId: "ops",
+    parentSessionKey: "agent:ops:main",
+    emitCommandHooks: true,
+  });
+
+  expect(created.ok).toBe(true);
+  expect(created.payload?.key).toMatch(/^agent:ops:dashboard:/);
+  expect(created.payload?.key).not.toBe("agent:ops:dashboard:existing");
+
+  ws.close();
+});
