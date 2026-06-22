@@ -790,6 +790,93 @@ describe("AcpxRuntime fresh reset wrapper", () => {
     });
   });
 
+  it("keeps openai Codex ACP model overrides and slash reasoning suffixes", () => {
+    expect(testing.normalizeCodexAcpModelOverride("openai/gpt-5.4")).toEqual({ model: "gpt-5.4" });
+    expect(testing.normalizeCodexAcpModelOverride("openai/gpt-5.4", "high")).toEqual({
+      model: "gpt-5.4",
+      reasoningEffort: "high",
+    });
+    expect(testing.normalizeCodexAcpModelOverride("gpt-5.4/high")).toEqual({
+      model: "gpt-5.4",
+      reasoningEffort: "high",
+    });
+    expect(testing.normalizeCodexAcpModelOverride(undefined, "low")).toEqual({
+      reasoningEffort: "low",
+    });
+  });
+
+  it("drops a leaked non-openai Codex ACP model instead of routing it as a thinking level", () => {
+    expect(testing.normalizeCodexAcpModelOverride("google/gemini-3.1-flash-lite")).toBeUndefined();
+    expect(testing.normalizeCodexAcpModelOverride("google/gemini-3.1-flash-lite", "low")).toEqual({
+      reasoningEffort: "low",
+    });
+  });
+
+  it("starts Codex ACP without injecting a leaked non-openai default model", async () => {
+    const baseStore: TestSessionStore = {
+      load: vi.fn(async () => undefined),
+      save: vi.fn(async () => {}),
+    };
+    const { runtime, delegate } = makeRuntime(baseStore, {
+      agentRegistry: {
+        resolve: (agentName: string) => (agentName === "codex" ? CODEX_ACP_COMMAND : agentName),
+        list: () => ["codex", "openclaw"],
+      },
+    });
+    const ensure = vi.spyOn(delegate, "ensureSession").mockResolvedValue({
+      sessionKey: "agent:codex:acp:test",
+      backend: "acpx",
+      runtimeSessionName: "codex",
+    });
+
+    await runtime.ensureSession({
+      sessionKey: "agent:codex:acp:test",
+      agent: "codex",
+      mode: "persistent",
+      model: "google/gemini-3.1-flash-lite",
+    });
+
+    const ensureInput = readFirstEnsureSessionInput(ensure);
+    expect(ensureInput).toEqual({
+      sessionKey: "agent:codex:acp:test",
+      agent: "codex",
+      mode: "persistent",
+    });
+    expect(ensureInput).not.toHaveProperty("model");
+    expect(ensureInput).not.toHaveProperty("sessionOptions");
+  });
+
+  it("applies explicit Codex ACP thinking while dropping a leaked non-openai default model", async () => {
+    const baseStore: TestSessionStore = {
+      load: vi.fn(async () => undefined),
+      save: vi.fn(async () => {}),
+    };
+    const { runtime, delegate } = makeRuntime(baseStore, {
+      agentRegistry: {
+        resolve: (agentName: string) => (agentName === "codex" ? CODEX_ACP_COMMAND : agentName),
+        list: () => ["codex", "openclaw"],
+      },
+    });
+    const ensure = vi.spyOn(delegate, "ensureSession").mockResolvedValue({
+      sessionKey: "agent:codex:acp:test",
+      backend: "acpx",
+      runtimeSessionName: "codex",
+    });
+
+    await runtime.ensureSession({
+      sessionKey: "agent:codex:acp:test",
+      agent: "codex",
+      mode: "persistent",
+      model: "google/gemini-3.1-flash-lite",
+      thinking: "low",
+    });
+
+    const ensureInput = readFirstEnsureSessionInput(ensure);
+    expect(ensureInput).not.toHaveProperty("model");
+    expect(ensureInput).not.toHaveProperty("sessionOptions");
+    expect(ensureInput).toMatchObject({ thinking: "low" });
+  });
+
   it("normalizes Codex ACP model config controls to adapter ids", async () => {
     const baseStore: TestSessionStore = {
       load: vi.fn(async () => ({
