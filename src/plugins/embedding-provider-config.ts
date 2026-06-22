@@ -55,6 +55,9 @@ export function resolveConfiguredGenericEmbeddingProviderId(
         ? OPENAI_COMPATIBLE_EMBEDDING_PROVIDER_ID
         : normalizedApiId,
     resolveMissingApiProviderId: (providerConfig) =>
-      providerConfig.baseUrl?.trim() ? OPENAI_COMPATIBLE_EMBEDDING_PROVIDER_ID : undefined,
+      (providerConfig.baseUrl?.trim() ||
+       ((providerConfig as Record<string, unknown>).baseURL as string | undefined)?.trim())
+        ? OPENAI_COMPATIBLE_EMBEDDING_PROVIDER_ID
+        : undefined,
   });
 }

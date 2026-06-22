@@ -206,7 +206,10 @@ function isOpenAICompatibleProviderConfig(
   return (
     normalizeProviderId(id) === OPENAI_COMPATIBLE_EMBEDDING_PROVIDER_ID ||
     OPENAI_COMPATIBLE_MODEL_APIS.has(normalizeProviderId(provider.api ?? "")) ||
-    (!provider.api && typeof provider.baseUrl === "string" && provider.baseUrl.trim().length > 0)
+    (!provider.api && (
+      (typeof provider.baseUrl === "string" && provider.baseUrl.trim().length > 0) ||
+      (typeof (provider as Record<string, unknown>).baseURL === "string" && ((provider as Record<string, unknown>).baseURL as string).trim().length > 0)
+    ))
   );
 }
 
@@ -399,8 +402,10 @@ export async function createOpenAICompatibleEmbeddingClient(
   options: EmbeddingProviderCreateOptions,
 ): Promise<OpenAICompatibleEmbeddingClient> {
   const configuredProvider = resolveConfiguredProvider(options);
+  const configuredBaseUrl = configuredProvider?.baseUrl ??
+    (configuredProvider as Record<string, unknown> | undefined)?.baseURL as string | undefined;
   const baseUrl = normalizeBaseUrl(
-    normalizeOptionalString(options.remote?.baseUrl) ?? configuredProvider?.baseUrl,
+    normalizeOptionalString(options.remote?.baseUrl) ?? configuredBaseUrl,
   );
   const model = normalizeModel(options.model, options.provider);
   const apiKey = await resolveRemoteApiKey(
