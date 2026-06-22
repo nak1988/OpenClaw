@@ -20,7 +20,10 @@ import { defaultRuntime } from "../runtime.js";
 import { withSubagentOutcomeTiming } from "./subagent-announce-output.js";
 import { getDeliveryAttemptCount, getDeliveryLastError } from "./subagent-delivery-state.js";
 import { SUBAGENT_ENDED_REASON_ERROR } from "./subagent-lifecycle-events.js";
-import { shouldUpdateRunOutcome } from "./subagent-registry-completion.js";
+import {
+  resetSubagentRunProgressEndedHookMarker,
+  shouldUpdateRunOutcome,
+} from "./subagent-registry-completion.js";
 import type { SubagentRunRecord } from "./subagent-registry.types.js";
 import { isStaleUnendedSubagentRun } from "./subagent-run-liveness.js";
 import {
@@ -307,6 +310,7 @@ export function reconcileOrphanedRun(params: {
     },
   );
   if (shouldUpdateRunOutcome(params.entry.outcome, orphanOutcome)) {
+    resetSubagentRunProgressEndedHookMarker(params.entry);
     params.entry.outcome = orphanOutcome;
     changed = true;
   }
