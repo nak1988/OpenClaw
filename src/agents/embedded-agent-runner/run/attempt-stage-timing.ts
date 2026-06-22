@@ -6,7 +6,7 @@ type EmbeddedRunStageTiming = {
 };
 
 /** Snapshot of all marked stages plus total elapsed time at snapshot creation. */
-type EmbeddedRunStageSummary = {
+export type EmbeddedRunStageSummary = {
   totalMs: number;
   stages: EmbeddedRunStageTiming[];
 };
