@@ -1,10 +1,42 @@
 // Inworld plugin module implements tts behavior.
+import { MAX_AUDIO_BYTES } from "openclaw/plugin-sdk/media-runtime";
+import {
+  readResponseTextSnippet,
+  readResponseWithLimit,
+} from "openclaw/plugin-sdk/response-limit-runtime";
 import type { SpeechVoiceOption } from "openclaw/plugin-sdk/speech-core";
 import { fetchWithSsrFGuard, type SsrFPolicy } from "openclaw/plugin-sdk/ssrf-runtime";
 
 const DEFAULT_INWORLD_BASE_URL = "https://api.inworld.ai";
 export const DEFAULT_INWORLD_VOICE_ID = "Sarah";
 export const DEFAULT_INWORLD_MODEL_ID = "inworld-tts-1.5-max";
+
+// The streaming TTS endpoint returns newline-delimited JSON whose audio is
+// base64-encoded, so the wire body is larger than the decoded audio. Cap it at
+// double the shared 16MiB audio limit to leave headroom for base64 (~4/3) plus
+// the JSON envelope while still bounding memory against an unbounded SSE stream.
+const INWORLD_TTS_BODY_MAX_BYTES = MAX_AUDIO_BYTES * 2;
+// Abort the read if the upstream stalls mid-body so a hung stream cannot pin
+// the socket and buffers open indefinitely.
+const INWORLD_TTS_BODY_READ_IDLE_TIMEOUT_MS = 30_000;
+// Error responses only need a short diagnostic snippet, not the whole body.
+const INWORLD_ERROR_BODY_MAX_BYTES = 8 * 1024;
+const INWORLD_ERROR_BODY_MAX_CHARS = 400;
+const INWORLD_ERROR_BODY_READ_IDLE_TIMEOUT_MS = 10_000;
+
+async function readInworldErrorBodySnippet(response: Response): Promise<string> {
+  try {
+    return (
+      (await readResponseTextSnippet(response, {
+        maxBytes: INWORLD_ERROR_BODY_MAX_BYTES,
+        maxChars: INWORLD_ERROR_BODY_MAX_CHARS,
+        chunkTimeoutMs: INWORLD_ERROR_BODY_READ_IDLE_TIMEOUT_MS,
+      })) ?? ""
+    );
+  } catch {
+    return "";
+  }
+}
 
 export const INWORLD_TTS_MODELS = [
   "inworld-tts-1.5-max",
@@ -90,11 +122,19 @@ export async function inworldTTS(params: {
 
   try {
     if (!response.ok) {
-      const errorBody = await response.text().catch(() => "");
+      const errorBody = await readInworldErrorBodySnippet(response);
       throw new Error(`Inworld TTS API error (${response.status}): ${errorBody}`);
     }
 
-    const body = await response.text();
+    const body = (
+      await readResponseWithLimit(response, INWORLD_TTS_BODY_MAX_BYTES, {
+        chunkTimeoutMs: INWORLD_TTS_BODY_READ_IDLE_TIMEOUT_MS,
+        onOverflow: ({ size, maxBytes }) =>
+          new Error(`Inworld TTS audio stream too large: ${size} bytes (limit: ${maxBytes} bytes)`),
+        onIdleTimeout: ({ chunkTimeoutMs }) =>
+          new Error(`Inworld TTS audio stream stalled: no data received for ${chunkTimeoutMs}ms`),
+      })
+    ).toString("utf8");
     const chunks: Buffer[] = [];
 
     for (const line of body.split("\n")) {
@@ -159,7 +199,7 @@ export async function listInworldVoices(params: {
 
   try {
     if (!response.ok) {
-      const errorBody = await response.text().catch(() => "");
+      const errorBody = await readInworldErrorBodySnippet(response);
       throw new Error(`Inworld voices API error (${response.status}): ${errorBody}`);
     }
 
