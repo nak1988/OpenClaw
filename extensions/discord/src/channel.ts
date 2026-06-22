@@ -787,13 +787,13 @@ export const discordPlugin = Object.assign(
         event: Parameters<
           typeof import("./subagent-progress.js").handleDiscordSubagentProgressEnded
         >[1];
-      }) => {
+      }): Promise<boolean> => {
         const { handleDiscordSubagentProgressEnded } = await import("./subagent-progress.js");
         const logger = getDiscordRuntime().logging.getChildLogger({
           plugin: "discord",
           feature: "subagent-progress",
         });
-        await handleDiscordSubagentProgressEnded(
+        return handleDiscordSubagentProgressEnded(
           {
             config: params.config,
             logger,
@@ -810,6 +810,6 @@ export const discordPlugin = Object.assign(
       event: Parameters<
         typeof import("./subagent-progress.js").handleDiscordSubagentProgressEnded
       >[1];
-    }) => Promise<void>;
+    }) => Promise<boolean>;
   };
 };

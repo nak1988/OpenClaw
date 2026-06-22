@@ -153,14 +153,16 @@ async function addReaction(
   api: DiscordSubagentProgressApi,
   tracker: Pick<ParentTracker, "accountId" | "channelId" | "messageId">,
   emoji: string,
-) {
+): Promise<boolean> {
   try {
     await reactMessageDiscord(tracker.channelId, tracker.messageId, emoji, {
       cfg: api.config,
       accountId: tracker.accountId,
     });
+    return true;
   } catch (err) {
     logProgressFailure(api, "reaction add failed", err);
+    return false;
   }
 }
 
@@ -168,17 +170,19 @@ async function removeReaction(
   api: DiscordSubagentProgressApi,
   tracker: Pick<ParentTracker, "accountId" | "channelId" | "messageId">,
   emoji: string | undefined,
-) {
+): Promise<boolean> {
   if (!emoji) {
-    return;
+    return true;
   }
   try {
     await removeReactionDiscord(tracker.channelId, tracker.messageId, emoji, {
       cfg: api.config,
       accountId: tracker.accountId,
     });
+    return true;
   } catch (err) {
     logProgressFailure(api, "reaction remove failed", err);
+    return false;
   }
 }
 
@@ -259,6 +263,34 @@ async function updateRunningReaction(
   }
 }
 
+async function cleanupSourceMessageFromEvent(
+  api: DiscordSubagentProgressApi,
+  target: {
+    channelId: string;
+    messageId: string;
+  },
+  accountId: string,
+  config: TrackerConfig,
+  event: DiscordSubagentEndedEvent,
+): Promise<boolean> {
+  if (!config.reactionsEnabled) {
+    return true;
+  }
+  const tracker = {
+    accountId,
+    channelId: target.channelId,
+    messageId: target.messageId,
+  };
+  let handled = true;
+  for (const emoji of new Set(config.runningOrdinals)) {
+    handled = (await removeReaction(api, tracker, emoji)) && handled;
+  }
+  if (event.outcome && event.outcome !== "ok") {
+    handled = (await addReaction(api, tracker, config.failureEmoji)) && handled;
+  }
+  return handled;
+}
+
 type DiscordSubagentProgressApi = {
   config: OpenClawConfig;
   logger: {
@@ -311,29 +343,29 @@ export async function handleDiscordSubagentProgressSpawned(
 export async function handleDiscordSubagentProgressEnded(
   api: DiscordSubagentProgressApi,
   event: DiscordSubagentEndedEvent,
-) {
+): Promise<boolean> {
   const runId = event.runId?.trim();
   if (!runId) {
-    return;
+    return true;
   }
   const account = resolveDiscordAccount({
     cfg: api.config,
     accountId: event.requester?.accountId,
   });
   if (!account.enabled) {
-    return;
+    return true;
   }
   const config = resolveTrackerConfig(account.config);
   if (!config.enabled) {
-    return;
+    return true;
   }
   const target = resolveProgressTarget(event, account.accountId);
   if (!target) {
-    return;
+    return true;
   }
   const tracker = trackers.get(target.key);
   if (!tracker || !tracker.activeRunIds.has(runId)) {
-    return;
+    return cleanupSourceMessageFromEvent(api, target, account.accountId, config, event);
   }
   tracker.activeRunIds.delete(runId);
   await updateRunningReaction(api, tracker, config);
@@ -343,6 +375,7 @@ export async function handleDiscordSubagentProgressEnded(
     }
   }
   cleanupTracker(target.key, tracker);
+  return true;
 }
 
 export function resetDiscordSubagentProgressForTest() {

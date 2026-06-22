@@ -204,6 +204,21 @@ describe("emitSubagentEndedHookOnce", () => {
     expect(params.persist).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps progress-ended cleanup retryable when the channel reports it was not handled", async () => {
+    lifecycleMocks.handleProgressEnded.mockResolvedValueOnce(false);
+    lifecycleMocks.getChannelPlugin.mockReturnValue({
+      subagentProgress: { handleEnded: lifecycleMocks.handleProgressEnded },
+    });
+    const params = createEmitParams();
+    params.config = { channels: { discord: { enabled: true } } };
+    const emitted = await mod.emitSubagentProgressEndedHookOnce(params);
+
+    expect(emitted).toBe(false);
+    expect(lifecycleMocks.handleProgressEnded).toHaveBeenCalledTimes(1);
+    expect(params.entry.progressEndedHookEmittedAt).toBeUndefined();
+    expect(params.persist).not.toHaveBeenCalled();
+  });
+
   it("returns false when the global hook runner is not initialized yet", async () => {
     lifecycleMocks.getGlobalHookRunner.mockReturnValue(null);
 

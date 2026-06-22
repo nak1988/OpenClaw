@@ -705,9 +705,6 @@ describe("discord subagent hook handlers", () => {
           },
         },
         logger: {
-          info: vi.fn(),
-          warn: vi.fn(),
-          error: vi.fn(),
           debug: vi.fn(),
         },
       },
@@ -723,6 +720,84 @@ describe("discord subagent hook handlers", () => {
       accountId: "work",
     });
     expect(hookMocks.unbindThreadBindingsBySessionKey).not.toHaveBeenCalled();
+  });
+
+  it("reconstructs source-message cleanup when the in-memory tracker is missing", async () => {
+    const requester = {
+      channel: "discord",
+      accountId: "work",
+      to: "channel:123",
+      threadId: "456",
+      messageId: "msg-1",
+    };
+
+    const handled = await handleDiscordSubagentProgressEnded(
+      {
+        config: {
+          channels: {
+            discord: {
+              subagentProgress: {
+                enabled: true,
+                reactions: {
+                  runningOrdinals: ["one", "two", "two"],
+                  failure: "failed",
+                },
+              },
+            },
+          },
+        },
+        logger: { debug: vi.fn() },
+      },
+      {
+        runId: "run-after-restart",
+        outcome: "error",
+        requester,
+      },
+    );
+
+    expect(handled).toBe(true);
+    expect(removeReactionDiscordEmojis()).toEqual(["one", "two"]);
+    expect(hookMocks.reactMessageDiscord).toHaveBeenCalledWith("123", "msg-1", "failed", {
+      cfg: expect.any(Object),
+      accountId: "work",
+    });
+  });
+
+  it("keeps missing-tracker cleanup retryable when reconstructed reaction cleanup fails", async () => {
+    hookMocks.removeReactionDiscord.mockRejectedValueOnce(new Error("discord unavailable"));
+    const requester = {
+      channel: "discord",
+      accountId: "work",
+      to: "channel:123",
+      messageId: "msg-1",
+    };
+
+    const handled = await handleDiscordSubagentProgressEnded(
+      {
+        config: {
+          channels: {
+            discord: {
+              subagentProgress: {
+                enabled: true,
+                reactions: {
+                  runningOrdinals: ["one", "two"],
+                  failure: "failed",
+                },
+              },
+            },
+          },
+        },
+        logger: { debug: vi.fn() },
+      },
+      {
+        runId: "run-after-restart",
+        outcome: "ok",
+        requester,
+      },
+    );
+
+    expect(handled).toBe(false);
+    expect(removeReactionDiscordEmojis()).toEqual(["one", "two"]);
   });
 
   it("leaves a durable failure reaction when a Discord subagent ends non-ok", async () => {

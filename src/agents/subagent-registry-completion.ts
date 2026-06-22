@@ -120,7 +120,7 @@ type SubagentProgressChannelPlugin = {
     handleEnded?: (params: {
       config: OpenClawConfig;
       event: ReturnType<typeof createSubagentEndedHookEvent>;
-    }) => Promise<void> | void;
+    }) => Promise<boolean | void> | boolean | void;
   };
 };
 
@@ -147,10 +147,13 @@ export async function emitSubagentProgressEndedHookOnce(params: SubagentCompleti
       ? (getChannelPlugin(channel) as SubagentProgressChannelPlugin | undefined)
       : undefined;
     if (params.config && plugin?.subagentProgress?.handleEnded) {
-      await plugin.subagentProgress.handleEnded({
+      const handled = await plugin.subagentProgress.handleEnded({
         config: params.config,
         event,
       });
+      if (handled === false) {
+        return false;
+      }
     }
     params.entry.progressEndedHookEmittedAt = Date.now();
     params.persist();
