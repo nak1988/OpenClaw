@@ -568,6 +568,261 @@ describe("tool-loop-detection", () => {
       }
     });
 
+    it("blocks a different next tool after no-progress outcomes accumulate across tools", () => {
+      const state = createState();
+      const noProgressResult = {
+        content: [{ type: "text", text: "blocked: no progress" }],
+        details: { status: "blocked", deniedReason: "plugin-before-tool-call" },
+      };
+
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "wecom_mcp",
+        toolParams: { action: "send", text: "status?" },
+        result: noProgressResult,
+        count: 10,
+      });
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "exec",
+        toolParams: { command: "openclaw status" },
+        result: noProgressResult,
+        count: 10,
+        startIndex: 10,
+      });
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "memory_search",
+        toolParams: { query: "status" },
+        result: noProgressResult,
+        count: 10,
+        startIndex: 20,
+      });
+
+      const loopResult = detectToolCallLoop(
+        state,
+        "sessions_list",
+        { limit: 5 },
+        {
+          enabled: true,
+          detectors: { genericRepeat: false, knownPollNoProgress: false, pingPong: false },
+        },
+      );
+
+      expect(loopResult.stuck).toBe(true);
+      if (loopResult.stuck) {
+        expect(loopResult.level).toBe("critical");
+        expect(loopResult.detector).toBe("global_circuit_breaker");
+        expect(loopResult.count).toBe(GLOBAL_CIRCUIT_BREAKER_THRESHOLD);
+        expect(loopResult.message).toContain("across this session");
+      }
+    });
+
+    it("keeps progressed outcomes below the cross-tool global no-progress breaker", () => {
+      const state = createState();
+
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "read",
+        toolParams: { path: "/status.txt" },
+        result: { content: [{ type: "text", text: "same status" }], details: { ok: true } },
+        count: 15,
+      });
+      recordSuccessfulCall(
+        state,
+        "read",
+        { path: "/status.txt" },
+        { content: [{ type: "text", text: "updated status" }], details: { ok: true } },
+        15,
+      );
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "list",
+        toolParams: { dir: "/workspace" },
+        result: { content: [{ type: "text", text: "same listing" }], details: { ok: true } },
+        count: 15,
+        startIndex: 16,
+      });
+
+      const loopResult = detectToolCallLoop(
+        state,
+        "sessions_list",
+        { limit: 5 },
+        {
+          enabled: true,
+          detectors: { genericRepeat: false, knownPollNoProgress: false, pingPong: false },
+        },
+      );
+
+      expect(loopResult.stuck).toBe(false);
+    });
+
+    it("does not carry pre-progress no-progress counts into a later global breaker window", () => {
+      const state = createState();
+
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "read",
+        toolParams: { path: "/status.txt" },
+        result: { content: [{ type: "text", text: "same status" }], details: { ok: true } },
+        count: 15,
+      });
+      recordSuccessfulCall(
+        state,
+        "read",
+        { path: "/status.txt" },
+        { content: [{ type: "text", text: "updated status" }], details: { ok: true } },
+        15,
+      );
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "read",
+        toolParams: { path: "/status.txt" },
+        result: { content: [{ type: "text", text: "same status" }], details: { ok: true } },
+        count: 15,
+        startIndex: 16,
+      });
+
+      const loopResult = detectToolCallLoop(
+        state,
+        "sessions_list",
+        { limit: 5 },
+        {
+          enabled: true,
+          detectors: { genericRepeat: false, knownPollNoProgress: false, pingPong: false },
+        },
+      );
+
+      expect(loopResult.stuck).toBe(false);
+    });
+
+    it("does not combine no-progress bursts across a unique progressed call", () => {
+      const state = createState();
+      const noProgressResult = {
+        content: [{ type: "text", text: "blocked: no progress" }],
+        details: { status: "blocked", deniedReason: "plugin-before-tool-call" },
+      };
+
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "wecom_mcp",
+        toolParams: { action: "send", text: "status?" },
+        result: noProgressResult,
+        count: 10,
+      });
+      recordSuccessfulCall(
+        state,
+        "read",
+        { path: "/fresh-status.txt" },
+        { content: [{ type: "text", text: "new status" }], details: { ok: true } },
+        10,
+      );
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "exec",
+        toolParams: { command: "openclaw status" },
+        result: noProgressResult,
+        count: 20,
+        startIndex: 11,
+      });
+
+      const loopResult = detectToolCallLoop(
+        state,
+        "sessions_list",
+        { limit: 5 },
+        {
+          enabled: true,
+          detectors: { genericRepeat: false, knownPollNoProgress: false, pingPong: false },
+        },
+      );
+
+      expect(loopResult.stuck).toBe(false);
+    });
+
+    it("does not treat broad two-pass stable work as a global no-progress loop", () => {
+      const state = createState();
+
+      for (let pass = 0; pass < 2; pass += 1) {
+        for (let index = 0; index < 15; index += 1) {
+          recordSuccessfulCall(
+            state,
+            "read",
+            { path: `/docs/page-${index}.md` },
+            {
+              content: [{ type: "text", text: `stable page ${index}` }],
+              details: { ok: true },
+            },
+            pass * 15 + index,
+          );
+        }
+      }
+
+      const loopResult = detectToolCallLoop(
+        state,
+        "sessions_list",
+        { limit: 5 },
+        {
+          enabled: true,
+          detectors: { genericRepeat: false, knownPollNoProgress: false, pingPong: false },
+        },
+      );
+
+      expect(loopResult.stuck).toBe(false);
+    });
+
+    it("excludes mixed tails that contain below-threshold repeated signatures", () => {
+      const state = createState();
+      const noProgressResult = (label: string) => ({
+        content: [{ type: "text", text: `${label}: no progress` }],
+        details: { status: "blocked", deniedReason: "plugin-before-tool-call" },
+      });
+
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "tool_a",
+        toolParams: { id: "a" },
+        result: noProgressResult("a"),
+        count: 12,
+      });
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "tool_b",
+        toolParams: { id: "b" },
+        result: noProgressResult("b"),
+        count: 10,
+        startIndex: 12,
+      });
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "tool_c",
+        toolParams: { id: "c" },
+        result: noProgressResult("c"),
+        count: 5,
+        startIndex: 22,
+      });
+      recordRepeatedSuccessfulCalls({
+        state,
+        toolName: "tool_d",
+        toolParams: { id: "d" },
+        result: noProgressResult("d"),
+        count: 10,
+        startIndex: 27,
+      });
+
+      const loopResult = detectToolCallLoop(
+        state,
+        "sessions_list",
+        { limit: 5 },
+        {
+          enabled: true,
+          historySize: 40,
+          detectors: { genericRepeat: false, knownPollNoProgress: false, pingPong: false },
+        },
+      );
+
+      expect(loopResult.stuck).toBe(false);
+    });
+
     it("blocks repeated completed exec calls despite volatile runtime details", () => {
       const state = createState();
       const params = { command: "grafana-api.sh datasources" };
@@ -1264,5 +1519,4 @@ describe("tool-loop-detection", () => {
       expect(loopResult.stuck && loopResult.level).not.toBe("critical");
     });
   });
-
 });

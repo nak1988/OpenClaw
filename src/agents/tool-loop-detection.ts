@@ -449,6 +449,75 @@ function getNoProgressStreak(
   return { count: streak, latestResultHash };
 }
 
+function getGlobalNoProgressStreak(
+  history: Array<{ argsHash: string; resultHash?: string }>,
+  minRepeatsPerSignature: number,
+): { count: number; latestResultHash?: string } {
+  const stableTail: Array<{ argsHash: string; resultHash: string }> = [];
+  let latestResultHash: string | undefined;
+  const resultBySignature = new Map<string, string>();
+
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const record = history[i];
+    if (typeof record.resultHash !== "string" || !record.resultHash) {
+      break;
+    }
+
+    const expectedResultHash = resultBySignature.get(record.argsHash);
+    if (!expectedResultHash) {
+      resultBySignature.set(record.argsHash, record.resultHash);
+      latestResultHash = record.resultHash;
+      stableTail.push({ argsHash: record.argsHash, resultHash: record.resultHash });
+      continue;
+    }
+
+    if (expectedResultHash !== record.resultHash) {
+      break;
+    }
+
+    latestResultHash = record.resultHash;
+    stableTail.push({ argsHash: record.argsHash, resultHash: record.resultHash });
+  }
+
+  const countsBySignature = new Map<string, number>();
+  for (const record of stableTail) {
+    countsBySignature.set(record.argsHash, (countsBySignature.get(record.argsHash) ?? 0) + 1);
+  }
+
+  let underRepeatedSignatures = [...countsBySignature.values()].filter(
+    (count) => count < minRepeatsPerSignature,
+  ).length;
+  while (stableTail.length > 0 && underRepeatedSignatures > 0) {
+    const oldest = stableTail.pop();
+    if (!oldest) {
+      break;
+    }
+    const previousCount = countsBySignature.get(oldest.argsHash) ?? 0;
+    const nextCount = previousCount - 1;
+
+    if (previousCount < minRepeatsPerSignature && nextCount === 0) {
+      underRepeatedSignatures -= 1;
+      countsBySignature.delete(oldest.argsHash);
+      continue;
+    }
+
+    if (previousCount >= minRepeatsPerSignature && nextCount < minRepeatsPerSignature) {
+      underRepeatedSignatures += 1;
+    }
+    if (nextCount === 0) {
+      underRepeatedSignatures -= 1;
+      countsBySignature.delete(oldest.argsHash);
+      continue;
+    }
+    countsBySignature.set(oldest.argsHash, nextCount);
+  }
+
+  return {
+    count: stableTail.length,
+    latestResultHash: stableTail[0]?.resultHash ?? latestResultHash,
+  };
+}
+
 function getPingPongStreak(
   history: Array<{ toolName: string; argsHash: string; resultHash?: string }>,
   currentSignature: string,
@@ -575,6 +644,7 @@ export function detectToolCallLoop(
   const unknownToolStreak = getUnknownToolRepeatStreak(history, toolName);
   const noProgress = getNoProgressStreak(history, toolName, currentHash);
   const noProgressStreak = noProgress.count;
+  const globalNoProgress = getGlobalNoProgressStreak(history, resolvedConfig.warningThreshold);
   const knownPollTool = isKnownPollToolCall(toolName, params);
   const pingPong = getPingPongStreak(history, currentHash);
 
@@ -589,17 +659,17 @@ export function detectToolCallLoop(
     };
   }
 
-  if (noProgressStreak >= resolvedConfig.globalCircuitBreakerThreshold) {
+  if (globalNoProgress.count >= resolvedConfig.globalCircuitBreakerThreshold) {
     log.error(
-      `Global circuit breaker triggered: ${toolName} repeated ${noProgressStreak} times with no progress`,
+      `Global circuit breaker triggered: session repeated ${globalNoProgress.count} no-progress outcomes`,
     );
     return {
       stuck: true,
       level: "critical",
       detector: "global_circuit_breaker",
-      count: noProgressStreak,
-      message: `CRITICAL: ${toolName} has repeated identical no-progress outcomes ${noProgressStreak} times. Session execution blocked by global circuit breaker to prevent runaway loops.`,
-      warningKey: `global:${toolName}:${currentHash}:${noProgress.latestResultHash ?? "none"}`,
+      count: globalNoProgress.count,
+      message: `CRITICAL: Recent tool calls have repeated no-progress outcomes ${globalNoProgress.count} times across this session. Session execution blocked by global circuit breaker to prevent runaway loops.`,
+      warningKey: `global:${globalNoProgress.latestResultHash ?? "none"}`,
     };
   }
 
