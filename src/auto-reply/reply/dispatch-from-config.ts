@@ -3171,10 +3171,11 @@ export async function dispatchReplyFromConfig(
                 if (suppressDelivery) {
                   return;
                 }
-                // Suppress reasoning payloads — channels using this generic dispatch
-                // path (WhatsApp, web, etc.) do not have a dedicated reasoning lane.
-                // Telegram has its own dispatch path that handles reasoning splitting.
-                if (payload.isReasoning === true) {
+                // Suppress reasoning payloads for channels without dedicated
+                // reasoning lanes. Telegram's bot-message-dispatch handles
+                // isReasoning splitting at the channel level.
+                // Discord reasoning delivery was fixed separately (#95029 merged).
+                if (payload.isReasoning === true && channel !== "telegram") {
                   return;
                 }
                 // Accumulate block text for TTS generation after streaming.
@@ -3344,9 +3345,10 @@ export async function dispatchReplyFromConfig(
       (ctx.InboundEventKind !== "room_event" || explicitCommandTurnCtx);
     for (const [replyIndex, reply] of replies.entries()) {
       throwIfDispatchOperationAborted();
-      // Suppress reasoning payloads from channel delivery — channels using this
-      // generic dispatch path do not have a dedicated reasoning lane.
-      if (reply.isReasoning === true) {
+      // Suppress reasoning payloads from channel delivery for channels
+      // without dedicated reasoning lanes. Telegram handles isReasoning
+      // at the channel level; Discord was fixed separately (#95029 merged).
+      if (reply.isReasoning === true && channel !== "telegram") {
         continue;
       }
       if (suppressDelivery && !shouldDeliverDespiteSourceReplySuppression(reply)) {
