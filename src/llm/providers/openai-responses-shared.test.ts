@@ -3,7 +3,7 @@ import type { Tool as OpenAIResponsesTool } from "openai/resources/responses/res
 import type { ResponseStreamEvent } from "openai/resources/responses/responses.js";
 import { describe, expect, it } from "vitest";
 import { SYSTEM_PROMPT_CACHE_BOUNDARY } from "../../agents/system-prompt-cache-boundary.js";
-import type { AssistantMessageEvent, Context, Model, Tool } from "../types.js";
+import type { AssistantMessage, AssistantMessageEvent, Context, Model, Tool } from "../types.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import {
   applyCommonResponsesParams,
@@ -63,6 +63,26 @@ const proxyOpenAIModel = {
   name: "Custom Model",
   baseUrl: "https://proxy.example.com/v1",
 } satisfies Model<"openai-responses">;
+
+function createAssistantOutput(): AssistantMessage {
+  return {
+    role: "assistant",
+    api: nativeOpenAIModel.api,
+    provider: nativeOpenAIModel.provider,
+    model: nativeOpenAIModel.id,
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "stop",
+    timestamp: 0,
+    content: [],
+  };
+}
 
 async function* responseEvents(events: Array<Record<string, unknown>>) {
   for (const event of events) {
