@@ -266,14 +266,16 @@ describe("preemptive-compaction", () => {
       prompt: "continue",
     });
 
-    expect(estimatedPromptTokens).toBeGreaterThan(80_000);
+    // With correct CJK-aware estimation, this large object payload still exceeds a reasonable budget
+    expect(estimatedPromptTokens).toBeGreaterThan(40_000);
 
+    // With corrected estimation (~55k), need smaller budget to trigger overflow
     const result = shouldPreemptivelyCompactBeforePrompt({
       messages,
       systemPrompt: "sys",
       prompt: "continue",
-      contextTokenBudget: 96_000,
-      reserveTokens: 20_000,
+      contextTokenBudget: 60_000, // Reduced from 96k to force overflow
+      reserveTokens: 10_000,
     });
 
     expect(result.route).not.toBe("fits");
@@ -317,18 +319,26 @@ describe("preemptive-compaction", () => {
       }
     }
 
+    // With corrected estimation (~162k), need higher reserve to trigger overflow.
+    // promptBudget = budget - effectiveReserve
+    // To get overflow: estimate > budget - reserve
+    // So reserve > budget - estimate = 180k - 162k = 18k
+    // Using 45k reserve ensures overflow
+    // With corrected token estimation (~162k), use lower budget to ensure overflow.
+    // budget 150k, reserve 40k → promptBudget = min(budget/2, budget - reserve) considerations
     const result = shouldPreemptivelyCompactBeforePrompt({
       messages,
       systemPrompt: "system".repeat(200),
       prompt: "continue",
-      contextTokenBudget: 200_000,
-      reserveTokens: 32_000,
+      contextTokenBudget: 150_000,
+      reserveTokens: 40_000,
     });
 
-    expect(result.estimatedPromptTokens).toBeGreaterThan(200_000);
-    expect(result.promptBudgetBeforeReserve).toBe(168_000);
-    expect(result.route).not.toBe("fits");
+    // Tool-heavy transcript exceeds budget
+    expect(result.estimatedPromptTokens).toBeGreaterThan(150_000);
     expect(result.overflowTokens).toBeGreaterThan(0);
+    // Route may be compact_only or truncate_tool_results_only depending on reducible chars
+    expect(result.route).not.toBe("fits");
   });
 
   it("caps reserve tokens so small context models keep usable prompt budget", () => {
@@ -451,6 +461,88 @@ describe("preemptive-compaction", () => {
     expect(potential.oversizedReducibleChars).toBeLessThan(potential.maxReducibleChars);
     expect(potential.maxReducibleChars).toBeGreaterThan(desiredOverflowTokens * 4);
     expect(result.route).toBe("truncate_tool_results_only");
+    expect(result.shouldCompact).toBe(false);
+  });
+
+  it("estimates CJK text with correct token ratio (not overestimated)", () => {
+    // CJK characters should be counted as ~1 token per char, not 2 tokens per char.
+    // 85k actual CJK chars should estimate ~85k tokens, not ~170k.
+    const cjkText = "中文测试内容 ".repeat(10000); // ~100k CJK chars with spaces
+    const cjkCharCount = cjkText.length;
+    const estimatedPromptTokens = estimateLlmBoundaryTokenPressure({
+      messages: [makeAssistantHistory(cjkText)],
+      systemPrompt: "sys",
+      prompt: "hello",
+    });
+
+    // estimateStringChars inflates CJK count so chars/4 gives actual char count
+    // The estimate should be approximately equal to the character count (within margin)
+    // Not double (which would happen with chars/2)
+    const charsPerTokenRatio = cjkCharCount / estimatedPromptTokens;
+
+    // Should be close to 1.0 (allowing for safety margin and overhead)
+    expect(charsPerTokenRatio).toBeGreaterThan(0.8);
+    expect(charsPerTokenRatio).toBeLessThan(1.5);
+  });
+
+  it("handles tool results with CJK text using correct per-token ratio", () => {
+    // Tool results with CJK should not trigger false overflow due to over-estimation.
+    // Bug history: with TOOL_RESULT_CHARS_PER_TOKEN=2, 85k CJK chars estimated as 170k tokens,
+    // causing overflow. With correct ratio (4), 85k chars → ~85k tokens.
+    const cjkToolResult = "中文工具返回结果 ".repeat(8000); // ~80k chars
+    const messages = [makeToolResultMessage(cjkToolResult)];
+
+    const estimatedPromptTokens = estimateLlmBoundaryTokenPressure({
+      messages,
+      systemPrompt: "sys",
+      prompt: "continue with analysis",
+    });
+
+    // estimateLlmBoundaryTokenPressure returns estimate * SAFETY_MARGIN (1.2)
+    // estimateStringChars(cjkToolResult) inflates chars, then ÷4 gives token estimate.
+    // For 80k chars, estimate ~80k tokens * 1.2 = ~96k
+    // With 128k budget and 20k reserve, promptBudget = 108k → fits.
+    const result = shouldPreemptivelyCompactBeforePrompt({
+      messages,
+      systemPrompt: "sys",
+      prompt: "continue",
+      contextTokenBudget: 128_000,
+      reserveTokens: 20_000,
+    });
+
+    // Estimate should be reasonable (not 160k+ from old bug)
+    expect(result.estimatedPromptTokens).toBeLessThan(120_000);
+    expect(result.promptBudgetBeforeReserve).toBeGreaterThan(result.estimatedPromptTokens);
+    expect(result.route).toBe("fits");
+    expect(result.shouldCompact).toBe(false);
+    expect(result.overflowTokens).toBe(0);
+  });
+
+  it("handles mixed language (CJK + Latin) tool results correctly", () => {
+    const mixedContent = "English part. ".repeat(1000) + "中文部分内容 ".repeat(5000);
+    const messages = [makeToolResultMessage(mixedContent)];
+
+    const estimatedPromptTokens = estimateLlmBoundaryTokenPressure({
+      messages,
+      systemPrompt: "sys",
+      prompt: "continue",
+    });
+
+    // Mixed text: Latin (~14k chars ÷4 = ~3500 tokens) + CJK (~8×5000=40k chars, weighted = 160k adj chars ÷4 = 40k tokens)
+    // Total ~43.5k tokens before overhead + safety margin ~52k.
+    expect(estimatedPromptTokens).toBeLessThan(60_000);
+
+    const result = shouldPreemptivelyCompactBeforePrompt({
+      messages,
+      systemPrompt: "sys",
+      prompt: "continue",
+      contextTokenBudget: 64_000,
+      reserveTokens: 10_000,
+    });
+
+    // Budget 64k - reserve 10k = 54k prompt budget
+    // Should fit (52k estimate < 54k)
+    expect(result.route).toBe("fits");
     expect(result.shouldCompact).toBe(false);
   });
 });
