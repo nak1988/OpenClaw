@@ -1486,6 +1486,7 @@ export async function runEmbeddedAttempt(
             recordToolPrepStage: (name) => corePluginToolStages.mark(name),
             onToolOutcome: params.onToolOutcome,
             skillsSnapshot: skillsSnapshotForRun,
+            enableSoulUpdateTool: params.inputProvenance?.sourceTool === "soul_reflection",
             onYield: (message) => {
               yieldDetected = true;
               yieldMessage = message;
