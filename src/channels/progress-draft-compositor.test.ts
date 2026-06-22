@@ -170,6 +170,28 @@ describe("createChannelProgressDraftCompositor", () => {
     );
   });
 
+  it("ignores reasoning deltas that are a substring of the current buffer", async () => {
+    const update = vi.fn();
+    const progress = createChannelProgressDraftCompositor({
+      entry: { streaming: { mode: "progress", progress: { label: "Shelling" } } },
+      mode: "progress",
+      active: true,
+      seed: "test",
+      update,
+    });
+
+    await progress.pushToolProgress("🛠️ Exec", { startImmediately: true });
+    await progress.pushReasoningProgress("Reading files");
+    await progress.pushReasoningProgress("Read");
+
+    expect(update).toHaveBeenLastCalledWith(
+      "Shelling\n\n🛠️ Exec\n• _Reading files_",
+      expect.objectContaining({
+        lines: ["🛠️ Exec", "_Reading files_"],
+      }),
+    );
+  });
+
   it("resets reasoning deltas without clearing tool progress", async () => {
     const update = vi.fn();
     const progress = createChannelProgressDraftCompositor({
