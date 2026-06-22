@@ -183,6 +183,32 @@ const noopOn: OpenClawPluginApi["on"] = () => {};
 export function buildPluginApi(params: BuildPluginApiParams): OpenClawPluginApi {
   const handlers = params.handlers ?? {};
   const registerCli = handlers.registerCli ?? noopRegisterCli;
+
+  // Ensure runtime.state is never undefined — callers on metadata-only paths
+  // (cli-metadata, discovery, etc.) may pass a bare {} that lacks state.
+  // Each method throws a clear error so full-runtime contracts stay loud.
+  const safeRuntime: PluginRuntime = new Proxy(params.runtime, {
+    get(target, prop) {
+      if (prop === "state" && !("state" in (target as Record<string | symbol, unknown>))) {
+        return {
+          resolveStateDir: () => {
+            throw new Error("resolveStateDir is not available in this registration mode.");
+          },
+          openKeyedStore: () => {
+            throw new Error("openKeyedStore is not available in this registration mode.");
+          },
+          openSyncKeyedStore: () => {
+            throw new Error("openSyncKeyedStore is not available in this registration mode.");
+          },
+          openChannelIngressQueue: () => {
+            throw new Error("openChannelIngressQueue is not available in this registration mode.");
+          },
+        };
+      }
+      return Reflect.get(target, prop);
+    },
+  });
+
   const api: OpenClawPluginApiWithoutFacades = {
     id: params.id,
     name: params.name,
@@ -193,7 +219,7 @@ export function buildPluginApi(params: BuildPluginApiParams): OpenClawPluginApi 
     registrationMode: params.registrationMode,
     config: params.config,
     pluginConfig: params.pluginConfig,
-    runtime: params.runtime,
+    runtime: safeRuntime,
     logger: params.logger,
     registerTool: handlers.registerTool ?? noopRegisterTool,
     registerHook: handlers.registerHook ?? noopRegisterHook,

@@ -2978,6 +2978,83 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
   }
 }
 
+/**
+ * Minimal runtime stub for metadata-only plugin registration (CLI, discovery).
+ *
+ * Some plugins (e.g. copilot) call `api.runtime.state.openSyncKeyedStore()`
+ * during `register()`.  Metadata registration uses a no-op API surface so
+ * the store is never actually read, but we must still provide a valid
+ * `state.openSyncKeyedStore` to avoid a crash on the raw `{}` runtime.
+ */
+function createMetadataRuntime(): PluginRuntime {
+  const stores = new Map<string, Map<string, unknown>>();
+  const openSyncKeyedStore = <T>(options: {
+    namespace: string;
+    maxEntries: number;
+    defaultTtlMs?: number;
+  }) => {
+    const namespaceKey = options.namespace;
+    let store = stores.get(namespaceKey);
+    if (!store) {
+      store = new Map();
+      stores.set(namespaceKey, store);
+    }
+    return {
+      register(key: string, value: T) {
+        store!.set(key, value);
+      },
+      registerIfAbsent(key: string, value: T) {
+        if (store!.has(key)) return false;
+        store!.set(key, value);
+        return true;
+      },
+      lookup(key: string) {
+        return store!.get(key) as T | undefined;
+      },
+      consume(key: string) {
+        const v = store!.get(key);
+        if (v === undefined && !store!.has(key)) return undefined;
+        store!.delete(key);
+        return v as T;
+      },
+      delete(key: string) {
+        return store!.delete(key);
+      },
+      entries() {
+        return Array.from(store!.entries(), ([key, value]) => ({
+          key,
+          value: value as T,
+          createdAt: 0,
+        }));
+      },
+      clear() {
+        store!.clear();
+      },
+    };
+  };
+  return new Proxy({} as PluginRuntime, {
+    get(_target, prop) {
+      if (prop === "state") {
+        return {
+          resolveStateDir: () => {
+            throw new Error("resolveStateDir is not available during metadata registration.");
+          },
+          openKeyedStore: () => {
+            throw new Error("openKeyedStore is not available during metadata registration.");
+          },
+          openSyncKeyedStore,
+          openChannelIngressQueue: () => {
+            throw new Error(
+              "openChannelIngressQueue is not available during metadata registration.",
+            );
+          },
+        };
+      }
+      return undefined;
+    },
+  });
+}
+
 export async function loadOpenClawPluginCliRegistry(
   options: PluginLoadOptions = {},
 ): Promise<PluginRegistry> {
@@ -3003,7 +3080,7 @@ export async function loadOpenClawPluginCliRegistry(
   });
   const { registry, registerCli } = createPluginRegistry({
     logger,
-    runtime: {} as PluginRuntime,
+    runtime: createMetadataRuntime(),
     coreGatewayHandlers: options.coreGatewayHandlers as Record<string, GatewayRequestHandler>,
     ...(options.coreGatewayMethodNames !== undefined && {
       coreGatewayMethodNames: options.coreGatewayMethodNames,
@@ -3345,7 +3422,7 @@ export async function loadOpenClawPluginCliRegistry(
       registrationMode: "cli-metadata",
       config: cfg,
       pluginConfig: validatedConfig.value,
-      runtime: {} as PluginRuntime,
+      runtime: createMetadataRuntime(),
       logger,
       resolvePath: (input) => resolveUserPath(input),
       handlers: {
