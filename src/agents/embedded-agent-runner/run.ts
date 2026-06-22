@@ -2,6 +2,7 @@
  * Top-level embedded-agent run orchestration entrypoint.
  */
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { sanitizeForLog } from "../../../packages/terminal-core/src/ansi.js";
@@ -134,6 +135,7 @@ import {
   suspendSession,
   type SessionSuspensionParams,
 } from "../session-suspension.js";
+import { SessionManager } from "../sessions/session-manager.js";
 import { resolveToolLoopDetectionConfig } from "../tool-loop-detection-config.js";
 import { derivePromptTokens, normalizeUsage, type UsageLike } from "../usage.js";
 import { redactRunIdentifier, resolveRunWorkspaceDir } from "../workspace-run.js";
@@ -255,6 +257,7 @@ const BEFORE_AGENT_FINALIZE_RETRY_PROMPT_PREFIX =
   "Before accepting the previous final answer, apply this revision request and produce the revised final answer. Do not repeat completed work or rerun tools unless the request explicitly requires it.";
 const MAX_BEFORE_AGENT_FINALIZE_REVISIONS = 3;
 type EmbeddedRunAttemptForRunner = Awaited<ReturnType<typeof runEmbeddedAttemptWithBackend>>;
+type BeforeAgentFinalizeRevisionTranscriptReset = "removed" | "not_found" | "error";
 
 function isNoRealConversationCompactionNoop(params: {
   ok?: boolean;
@@ -343,6 +346,54 @@ function resolveAttemptDispatchApiKey(params: {
 
 function buildBeforeAgentFinalizeRetryPrompt(reason: string): string {
   return `${BEFORE_AGENT_FINALIZE_RETRY_PROMPT_PREFIX}\n\n${reason}`;
+}
+
+function resolveAssistantRevisionMatchText(
+  assistant: EmbeddedRunAttemptForRunner["lastAssistant"],
+): string | undefined {
+  return (
+    normalizeOptionalString(resolveFinalAssistantVisibleText(assistant)) ??
+    normalizeOptionalString(resolveFinalAssistantRawText(assistant))
+  );
+}
+
+function resetBeforeAgentFinalizeRevisionTranscript(params: {
+  sessionFile: string;
+  sessionId: string;
+  runId: string;
+  lastAssistant: EmbeddedRunAttemptForRunner["lastAssistant"];
+}): BeforeAgentFinalizeRevisionTranscriptReset {
+  const expectedText = resolveAssistantRevisionMatchText(params.lastAssistant);
+  if (!expectedText) {
+    return "not_found";
+  }
+  if (!existsSync(params.sessionFile)) {
+    return "not_found";
+  }
+  try {
+    const sessionManager = SessionManager.open(params.sessionFile);
+    const leafEntry = sessionManager.getLeafEntry();
+    if (leafEntry?.type !== "message" || leafEntry.message.role !== "assistant") {
+      return "not_found";
+    }
+    const leafText = resolveAssistantRevisionMatchText(
+      leafEntry.message as EmbeddedRunAttemptForRunner["lastAssistant"],
+    );
+    if (leafText !== expectedText) {
+      return "not_found";
+    }
+
+    // The revision pass is authoritative. Remove the rejected terminal answer
+    // before retrying so the model does not see it as finalized history.
+    const removed = sessionManager.removeTrailingEntries((entry) => entry.id === leafEntry.id);
+    return removed > 0 ? "removed" : "not_found";
+  } catch (err) {
+    log.warn(
+      `before_agent_finalize transcript reset failed before retry: ` +
+        `runId=${params.runId} sessionId=${params.sessionId} error=${formatErrorMessage(err)}`,
+    );
+    return "error";
+  }
 }
 
 function resolveEmbeddedRunLaneTimeoutMs(timeoutMs: number): number | undefined {
@@ -3994,6 +4045,12 @@ async function runEmbeddedAgentInternal(
             !emptyAssistantReplyIsSilent;
           if (beforeAgentFinalizeRevisionReason && shouldHonorBeforeAgentFinalizeRevision) {
             beforeAgentFinalizeRevisionAttempts += 1;
+            const revisionTranscriptReset = resetBeforeAgentFinalizeRevisionTranscript({
+              sessionFile: activeSessionFile ?? params.sessionFile,
+              sessionId: activeSessionId ?? params.sessionId,
+              runId: params.runId,
+              lastAssistant: sessionLastAssistant,
+            });
             nextAttemptPromptOverride = buildBeforeAgentFinalizeRetryPrompt(
               beforeAgentFinalizeRevisionReason,
             );
@@ -4004,7 +4061,8 @@ async function runEmbeddedAgentInternal(
             log.warn(
               `before_agent_finalize requested one more pass: ` +
                 `runId=${params.runId} sessionId=${params.sessionId} ` +
-                `attempt=${beforeAgentFinalizeRevisionAttempts}/${MAX_BEFORE_AGENT_FINALIZE_REVISIONS}`,
+                `attempt=${beforeAgentFinalizeRevisionAttempts}/${MAX_BEFORE_AGENT_FINALIZE_REVISIONS} ` +
+                `transcriptReset=${revisionTranscriptReset}`,
             );
             continue;
           }
