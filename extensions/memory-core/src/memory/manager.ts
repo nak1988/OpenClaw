@@ -12,6 +12,7 @@ import {
   type ResolvedMemorySearchConfig,
 } from "openclaw/plugin-sdk/memory-core-host-engine-foundation";
 import { extractKeywords } from "openclaw/plugin-sdk/memory-core-host-engine-qmd";
+import { getRegisteredMemoryReranker } from "openclaw/plugin-sdk/memory-core-host-engine-reranker";
 import {
   readMemoryFile,
   MEMORY_EMBEDDING_CACHE_TABLE,
@@ -37,7 +38,12 @@ import {
   type EmbeddingProviderResult,
   type EmbeddingProviderRuntime,
 } from "./embeddings.js";
-import { bm25RankToScore, buildFtsQuery, mergeHybridResults } from "./hybrid.js";
+import {
+  bm25RankToScore,
+  buildFtsQuery,
+  mergeHybridResults,
+  type RerankerAdapter,
+} from "./hybrid.js";
 import { awaitPendingManagerWork, startAsyncSearchSync } from "./manager-async-state.js";
 import { MEMORY_BATCH_FAILURE_LIMIT } from "./manager-batch-state.js";
 import {
@@ -788,6 +794,7 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
       textWeight: hybrid.textWeight,
       mmr: hybrid.mmr,
       temporalDecay: hybrid.temporalDecay,
+      query: cleaned,
     });
     const strict = merged.filter((entry) => entry.score >= minScore);
     if (strict.length > 0 || keywordResults.length === 0) {
@@ -957,13 +964,37 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
     return [...seenIds.values()].toSorted((a, b) => b.score - a.score);
   }
 
-  private mergeHybridResults(params: {
+  private createReranker(
+    provider: string | undefined,
+    query: string | undefined,
+  ): RerankerAdapter | undefined {
+    if (!provider || !query) {
+      return undefined;
+    }
+    const plugin = getRegisteredMemoryReranker(provider);
+    if (!plugin) {
+      return undefined;
+    }
+    return async (items, lambda) => {
+      const result = await plugin.rerank({
+        query,
+        documents: items.map((item) => ({ id: item.id, content: item.content, score: item.score })),
+        limit: items.length,
+        lambda,
+      });
+      const contentMap = new Map(items.map((item) => [item.id, item.content]));
+      return result.map((r) => ({ id: r.id, score: r.score, content: contentMap.get(r.id) ?? "" }));
+    };
+  }
+
+  private async mergeHybridResults(params: {
     vector: Array<MemorySearchResult & { id: string }>;
     keyword: Array<MemorySearchResult & { id: string; textScore: number }>;
     vectorWeight: number;
     textWeight: number;
-    mmr?: { enabled: boolean; lambda: number };
+    mmr?: { enabled: boolean; lambda: number; provider: string; fallback: string };
     temporalDecay?: { enabled: boolean; halfLifeDays: number };
+    query?: string;
   }): Promise<MemorySearchResult[]> {
     return mergeHybridResults({
       vector: params.vector.map((r) => ({
@@ -989,6 +1020,8 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
       mmr: params.mmr,
       temporalDecay: params.temporalDecay,
       workspaceDir: this.workspaceDir,
+      reranker: this.createReranker(params.mmr?.provider, params.query),
+      fallbackReranker: this.createReranker(params.mmr?.fallback, params.query),
     }).then((entries) => entries.map((entry) => entry as MemorySearchResult));
   }
 
