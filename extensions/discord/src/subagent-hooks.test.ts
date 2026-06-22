@@ -82,17 +82,23 @@ const hookMocks = vi.hoisted(() => {
     resolveDiscordAccountImpl,
     resolveDiscordAccount: vi.fn(resolveDiscordAccountImpl),
     autoBindSpawnedDiscordSubagent: vi.fn(
-      async (): Promise<{ threadId: string } | null> => ({ threadId: "thread-1" }),
+      async (): Promise<{ threadId: string } | null> => ({
+        threadId: "thread-1",
+      }),
     ),
     listThreadBindingsBySessionKey: vi.fn((_params?: unknown): ThreadBindingRecord[] => []),
     unbindThreadBindingsBySessionKey: vi.fn(() => []),
     reactMessageDiscord: vi.fn(async () => ({ ok: true })),
     removeReactionDiscord: vi.fn(async () => ({ ok: true })),
-    sendTypingDiscord: vi.fn(async (channelId: string) => ({ ok: true, channelId })),
+    sendTypingDiscord: vi.fn(async (channelId: string) => ({
+      ok: true,
+      channelId,
+    })),
   };
 });
 
 let registerDiscordSubagentHooks: typeof import("../subagent-hooks-api.js").registerDiscordSubagentHooks;
+let handleDiscordSubagentProgressEnded: typeof import("./subagent-progress.js").handleDiscordSubagentProgressEnded;
 let resetDiscordSubagentProgressForTest: typeof import("./subagent-progress.js").resetDiscordSubagentProgressForTest;
 
 vi.mock("./accounts.js", () => ({
@@ -216,7 +222,10 @@ async function runSubagentSpawning(
   return await handler(event, {});
 }
 
-function expectSubagentHookError(result: unknown): { status: "error"; error: string } {
+function expectSubagentHookError(result: unknown): {
+  status: "error";
+  error: string;
+} {
   expect((result as { status?: unknown } | undefined)?.status).toBe("error");
   const error = (result as { error?: unknown } | undefined)?.error;
   expect(typeof error).toBe("string");
@@ -255,7 +264,8 @@ function removeReactionDiscordEmojis(): string[] {
 describe("discord subagent hook handlers", () => {
   beforeAll(async () => {
     ({ registerDiscordSubagentHooks } = await import("../subagent-hooks-api.js"));
-    ({ resetDiscordSubagentProgressForTest } = await import("./subagent-progress.js"));
+    ({ handleDiscordSubagentProgressEnded, resetDiscordSubagentProgressForTest } =
+      await import("./subagent-progress.js"));
   });
 
   beforeEach(() => {
@@ -509,7 +519,6 @@ describe("discord subagent hook handlers", () => {
       },
     });
     const spawned = getRequiredHookHandler(handlers, "subagent_spawned");
-    const ended = getRequiredHookHandler(handlers, "subagent_ended");
     const requester = {
       channel: "discord",
       accountId: "work",
@@ -539,17 +548,24 @@ describe("discord subagent hook handlers", () => {
       accountId: "work",
     });
 
-    await ended(
+    await handleDiscordSubagentProgressEnded(
       {
-        targetSessionKey: "agent:main:subagent:child",
-        targetKind: "subagent",
-        reason: "subagent-complete",
-        accountId: "work",
+        config: {
+          channels: {
+            discord: {
+              subagentProgress: {
+                enabled: true,
+              },
+            },
+          },
+        },
+        logger: { debug: vi.fn() },
+      },
+      {
         runId: "run-1",
         outcome: "ok",
         requester,
       },
-      {},
     );
 
     expect(hookMocks.removeReactionDiscord).toHaveBeenCalledWith("123", "msg-1", "1️⃣", {
@@ -562,7 +578,7 @@ describe("discord subagent hook handlers", () => {
     expect(hookMocks.sendTypingDiscord).toHaveBeenCalledTimes(typingCallsAfterEnd);
   });
 
-  it("cleans up persistent session progress from subagent_progress_ended", async () => {
+  it("cleans up persistent session progress from the internal progress-ended hook", async () => {
     const handlers = registerHandlersForTest({
       channels: {
         discord: {
@@ -576,7 +592,6 @@ describe("discord subagent hook handlers", () => {
       },
     });
     const spawned = getRequiredHookHandler(handlers, "subagent_spawned");
-    const progressEnded = getRequiredHookHandler(handlers, "subagent_progress_ended");
     const requester = {
       channel: "discord",
       accountId: "work",
@@ -596,17 +611,32 @@ describe("discord subagent hook handlers", () => {
       },
       {},
     );
-    await progressEnded(
+    await handleDiscordSubagentProgressEnded(
       {
-        targetSessionKey: "agent:main:subagent:session-child",
-        targetKind: "subagent",
-        reason: "subagent-complete",
-        accountId: "work",
+        config: {
+          channels: {
+            discord: {
+              subagentProgress: {
+                enabled: true,
+                typing: {
+                  enabled: false,
+                },
+              },
+            },
+          },
+        },
+        logger: {
+          info: vi.fn(),
+          warn: vi.fn(),
+          error: vi.fn(),
+          debug: vi.fn(),
+        },
+      },
+      {
         runId: "run-session",
         outcome: "ok",
         requester,
       },
-      {},
     );
 
     expect(hookMocks.removeReactionDiscord).toHaveBeenCalledWith("123", "msg-1", "1️⃣", {
@@ -627,7 +657,6 @@ describe("discord subagent hook handlers", () => {
       },
     });
     const spawned = getRequiredHookHandler(handlers, "subagent_spawned");
-    const ended = getRequiredHookHandler(handlers, "subagent_ended");
     const requester = {
       channel: "discord",
       accountId: "work",
@@ -646,17 +675,24 @@ describe("discord subagent hook handlers", () => {
       },
       {},
     );
-    await ended(
+    await handleDiscordSubagentProgressEnded(
       {
-        targetSessionKey: "agent:main:subagent:child-2",
-        targetKind: "subagent",
-        reason: "subagent-error",
-        accountId: "work",
+        config: {
+          channels: {
+            discord: {
+              subagentProgress: {
+                enabled: true,
+              },
+            },
+          },
+        },
+        logger: { debug: vi.fn() },
+      },
+      {
         runId: "run-2",
         outcome: "error",
         requester,
       },
-      {},
     );
 
     expect(hookMocks.removeReactionDiscord).toHaveBeenCalledWith("123", "msg-1", "1️⃣", {
@@ -683,7 +719,6 @@ describe("discord subagent hook handlers", () => {
       },
     });
     const spawned = getRequiredHookHandler(handlers, "subagent_spawned");
-    const ended = getRequiredHookHandler(handlers, "subagent_ended");
     const requester = {
       channel: "discord",
       accountId: "work",
@@ -703,17 +738,24 @@ describe("discord subagent hook handlers", () => {
         {},
       );
     const endRun = (runId: string, outcome = "ok") =>
-      ended(
+      handleDiscordSubagentProgressEnded(
         {
-          targetSessionKey: `agent:main:subagent:${runId}`,
-          targetKind: "subagent",
-          reason: "subagent-complete",
-          accountId: "work",
+          config: {
+            channels: {
+              discord: {
+                subagentProgress: {
+                  enabled: true,
+                },
+              },
+            },
+          },
+          logger: { debug: vi.fn() },
+        },
+        {
           runId,
           outcome,
           requester,
         },
-        {},
       );
 
     for (const runId of ["run-1", "run-2", "run-3"]) {

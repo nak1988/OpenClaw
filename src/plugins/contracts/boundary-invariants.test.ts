@@ -32,7 +32,6 @@ const BUNDLED_TYPED_HOOK_REGISTRATION_GUARDS = {
   "extensions/discord/subagent-hooks-api.ts": [
     "subagent_delivery_target",
     "subagent_ended",
-    "subagent_progress_ended",
     "subagent_spawned",
   ],
   "extensions/feishu/subagent-hooks-api.ts": ["subagent_delivery_target", "subagent_ended"],
@@ -163,7 +162,10 @@ function listGitTrackedTsFiles(rootRelativePath: string, filter: FileFilter): st
   if (!rootRelativePath || rootRelativePath.startsWith("..")) {
     return null;
   }
-  const files = listGitTrackedFiles({ repoRoot: REPO_ROOT, pathspecs: rootRelativePath });
+  const files = listGitTrackedFiles({
+    repoRoot: REPO_ROOT,
+    pathspecs: rootRelativePath,
+  });
   if (!files) {
     return null;
   }

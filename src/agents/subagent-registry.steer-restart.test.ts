@@ -68,7 +68,7 @@ vi.mock("../config/sessions.js", () => {
 
 const announceSpy = vi.fn(async (_params: unknown) => true);
 const runSubagentEndedHookMock = vi.fn(async (_eventValue?: unknown, _ctx?: unknown) => {});
-const runSubagentProgressEndedHookMock = vi.fn(async (_eventValue?: unknown, _ctx?: unknown) => {});
+const handleProgressEndedMock = vi.fn(async (_params?: unknown) => {});
 const emitSessionLifecycleEventMock = vi.fn();
 const removeInternalSessionEffectsTranscriptMock = vi.fn(async (_sessionFile?: string) => {});
 
@@ -139,17 +139,19 @@ vi.mock("../browser-lifecycle-cleanup.js", () => ({
 
 vi.mock("../plugins/hook-runner-global.js", () => ({
   getGlobalHookRunner: vi.fn(() => ({
-    hasHooks: (hookName: string) =>
-      hookName === "subagent_ended" || hookName === "subagent_progress_ended",
+    hasHooks: (hookName: string) => hookName === "subagent_ended",
     runSubagentEnded: runSubagentEndedHookMock,
-    runSubagentProgressEnded: runSubagentProgressEndedHookMock,
   })),
   getGlobalPluginRegistry: vi.fn(() => null),
-  hasGlobalHooks: vi.fn(
-    (hookName: string) => hookName === "subagent_ended" || hookName === "subagent_progress_ended",
-  ),
+  hasGlobalHooks: vi.fn((hookName: string) => hookName === "subagent_ended"),
   initializeGlobalHookRunner: vi.fn(),
   resetGlobalHookRunner: vi.fn(),
+}));
+
+vi.mock("../channels/plugins/index.js", () => ({
+  getChannelPlugin: vi.fn(() => ({
+    subagentProgress: { handleEnded: handleProgressEndedMock },
+  })),
 }));
 
 vi.mock("../sessions/session-lifecycle-events.js", () => ({
@@ -187,8 +189,8 @@ describe("subagent registry steer restarts", () => {
     announceSpy.mockResolvedValue(true);
     runSubagentEndedHookMock.mockReset();
     runSubagentEndedHookMock.mockImplementation(async () => {});
-    runSubagentProgressEndedHookMock.mockReset();
-    runSubagentProgressEndedHookMock.mockImplementation(async () => {});
+    handleProgressEndedMock.mockReset();
+    handleProgressEndedMock.mockImplementation(async () => {});
     emitSessionLifecycleEventMock.mockReset();
     removeInternalSessionEffectsTranscriptMock.mockClear();
     mod.resetSubagentRegistryForTests({ persist: false });
@@ -313,8 +315,8 @@ describe("subagent registry steer restarts", () => {
     announceSpy.mockResolvedValue(true);
     runSubagentEndedHookMock.mockReset();
     runSubagentEndedHookMock.mockImplementation(async () => {});
-    runSubagentProgressEndedHookMock.mockReset();
-    runSubagentProgressEndedHookMock.mockImplementation(async () => {});
+    handleProgressEndedMock.mockReset();
+    handleProgressEndedMock.mockImplementation(async () => {});
     emitSessionLifecycleEventMock.mockReset();
     lifecycleHandler = undefined;
     removeInternalSessionEffectsTranscriptMock.mockClear();
@@ -414,7 +416,7 @@ describe("subagent registry steer restarts", () => {
       await waitForRegistrySideEffect(() => {
         expect(announceSpy).toHaveBeenCalledTimes(1);
       });
-      expect(runSubagentProgressEndedHookMock).toHaveBeenCalledTimes(1);
+      expect(handleProgressEndedMock).toHaveBeenCalledTimes(1);
       expect(runSubagentEndedHookMock).not.toHaveBeenCalled();
 
       resolveAnnounce(true);
@@ -443,7 +445,7 @@ describe("subagent registry steer restarts", () => {
       emitLifecycleEnd("run-persistent-session");
 
       await flushAnnounce();
-      expect(runSubagentProgressEndedHookMock).toHaveBeenCalledTimes(1);
+      expect(handleProgressEndedMock).toHaveBeenCalledTimes(1);
       expect(runSubagentEndedHookMock).not.toHaveBeenCalled();
 
       resolveAnnounce(true);
@@ -468,7 +470,11 @@ describe("subagent registry steer restarts", () => {
       const previous = listMainRuns()[0];
       expect(previous?.runId).toBe("run-retry-reset-old");
       if (previous) {
-        previous.delivery = { status: "pending", attemptCount: 2, lastAttemptAt: Date.now() };
+        previous.delivery = {
+          status: "pending",
+          attemptCount: 2,
+          lastAttemptAt: Date.now(),
+        };
       }
 
       const run = replaceRunAfterSteer({
@@ -487,6 +493,11 @@ describe("subagent registry steer restarts", () => {
         runId: "run-terminal-state-old",
         childSessionKey: "agent:main:subagent:terminal-state",
         task: "terminal state",
+        requesterOrigin: {
+          channel: "discord",
+          to: "channel:123",
+          accountId: "work",
+        },
       });
 
       const previous = listMainRuns()[0];
@@ -508,7 +519,7 @@ describe("subagent registry steer restarts", () => {
       expect(run.progressEndedHookEmittedAt).toBeUndefined();
       expect(run.endedReason).toBeUndefined();
 
-      runSubagentProgressEndedHookMock.mockClear();
+      handleProgressEndedMock.mockClear();
       emitLifecycleEnd("run-terminal-state-new");
 
       await waitForRegistrySideEffect(() => {
@@ -516,10 +527,10 @@ describe("subagent registry steer restarts", () => {
         expect(hookCall.event.runId).toBe("run-terminal-state-new");
         expect(hookCall.ctx.runId).toBe("run-terminal-state-new");
       });
-      expect(runSubagentProgressEndedHookMock).toHaveBeenCalledWith(
-        expect.objectContaining({ runId: "run-terminal-state-new" }),
-        expect.objectContaining({ runId: "run-terminal-state-new" }),
-      );
+      expect(handleProgressEndedMock).toHaveBeenCalledWith({
+        config: expect.any(Object),
+        event: expect.objectContaining({ runId: "run-terminal-state-new" }),
+      });
       const lifecycleEvent = requireSessionLifecycleEventCall("terminal-state lifecycle event");
       expect(lifecycleEvent.sessionKey).toBe("agent:main:subagent:terminal-state");
       expect(lifecycleEvent.reason).toBe("subagent-status");
@@ -770,9 +781,12 @@ describe("subagent registry steer restarts", () => {
       task: "race test",
     });
 
-    expect(mod.markSubagentRunTerminated({ runId: "run-kill-race", reason: "manual kill" })).toBe(
-      1,
-    );
+    expect(
+      mod.markSubagentRunTerminated({
+        runId: "run-kill-race",
+        reason: "manual kill",
+      }),
+    ).toBe(1);
     expect(listMainRuns()[0]?.suppressAnnounceReason).toBe("killed");
     expect(listMainRuns()[0]?.cleanupHandled).toBe(true);
     expect(typeof listMainRuns()[0]?.cleanupCompletedAt).toBe("number");

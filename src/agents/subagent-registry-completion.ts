@@ -1,3 +1,5 @@
+import { getChannelPlugin } from "../channels/plugins/index.js";
+import type { OpenClawConfig } from "../config/types.openclaw.js";
 /**
  * Subagent run completion helpers.
  * Compares outcomes, maps them to lifecycle events, and emits completion hooks
@@ -82,6 +84,7 @@ export function resolveLifecycleOutcomeFromRunOutcome(
 
 type SubagentCompletionHookParams = {
   entry: SubagentRunRecord;
+  config?: OpenClawConfig;
   reason: SubagentLifecycleEndedReason;
   sendFarewell?: boolean;
   accountId?: string;
@@ -112,7 +115,16 @@ function createSubagentEndedHookEvent(params: SubagentCompletionHookParams) {
   };
 }
 
-/** Emits the subagent_progress_ended hook once per completed run. */
+type SubagentProgressChannelPlugin = {
+  subagentProgress?: {
+    handleEnded?: (params: {
+      config: OpenClawConfig;
+      event: ReturnType<typeof createSubagentEndedHookEvent>;
+    }) => Promise<void> | void;
+  };
+};
+
+/** Emits the internal subagent progress-ended event once per completed run. */
 export async function emitSubagentProgressEndedHookOnce(params: SubagentCompletionHookParams) {
   const runId = params.entry.runId.trim();
   if (!runId) {
@@ -129,15 +141,15 @@ export async function emitSubagentProgressEndedHookOnce(params: SubagentCompleti
   // the hook before progressEndedHookEmittedAt is persisted.
   params.inFlightRunIds.add(runId);
   try {
-    const hookRunner = getGlobalHookRunner();
-    if (!hookRunner) {
-      return false;
-    }
-    if (hookRunner?.hasHooks("subagent_progress_ended")) {
-      await hookRunner.runSubagentProgressEnded(createSubagentEndedHookEvent(params), {
-        runId: params.entry.runId,
-        childSessionKey: params.entry.childSessionKey,
-        requesterSessionKey: params.entry.requesterSessionKey,
+    const event = createSubagentEndedHookEvent(params);
+    const channel = params.entry.requesterOrigin?.channel;
+    const plugin = channel
+      ? (getChannelPlugin(channel) as SubagentProgressChannelPlugin | undefined)
+      : undefined;
+    if (params.config && plugin?.subagentProgress?.handleEnded) {
+      await plugin.subagentProgress.handleEnded({
+        config: params.config,
+        event,
       });
     }
     params.entry.progressEndedHookEmittedAt = Date.now();
@@ -145,7 +157,7 @@ export async function emitSubagentProgressEndedHookOnce(params: SubagentCompleti
     return true;
   } catch (err) {
     log.warn(
-      `failed to emit subagent_progress_ended hook for run ${runId}: ${err instanceof Error ? err.message : String(err)}`,
+      `failed to emit subagent progress-ended cleanup for run ${runId}: ${err instanceof Error ? err.message : String(err)}`,
     );
     return false;
   } finally {

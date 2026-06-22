@@ -604,6 +604,7 @@ async function emitSubagentProgressEndedHookForRun(params: {
   const error = params.entry.outcome?.status === "error" ? params.entry.outcome.error : undefined;
   await emitSubagentProgressEndedHookOnce({
     entry: params.entry,
+    config: cfg,
     reason,
     sendFarewell: params.sendFarewell,
     accountId: params.accountId ?? params.entry.requesterOrigin?.accountId,

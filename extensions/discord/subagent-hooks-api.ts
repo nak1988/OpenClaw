@@ -27,12 +27,6 @@ export function registerDiscordSubagentHooks(api: OpenClawPluginApi): void {
   api.on("subagent_ended", async (event) => {
     const { handleDiscordSubagentEnded } = await loadDiscordSubagentHooksModule();
     handleDiscordSubagentEnded(event);
-    const { handleDiscordSubagentProgressEnded } = await loadDiscordSubagentProgressModule();
-    await handleDiscordSubagentProgressEnded(api, event);
-  });
-  api.on("subagent_progress_ended", async (event) => {
-    const { handleDiscordSubagentProgressEnded } = await loadDiscordSubagentProgressModule();
-    await handleDiscordSubagentProgressEnded(api, event);
   });
   api.on("subagent_delivery_target", async (event) => {
     const { handleDiscordSubagentDeliveryTarget } = await loadDiscordSubagentHooksModule();

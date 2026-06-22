@@ -1,5 +1,4 @@
 // Discord plugin module implements source-message subagent progress feedback.
-import type { OpenClawPluginApi } from "openclaw/plugin-sdk/channel-plugin-common";
 import {
   normalizeOptionalLowercaseString,
   normalizeOptionalStringifiedId,
@@ -117,7 +116,14 @@ function channelIdFromTarget(target?: string): string | undefined {
 function resolveProgressTarget(
   event: { requester?: DiscordSubagentRequester },
   accountId: string,
-): { key: string; channelId: string; typingChannelId: string; messageId: string } | undefined {
+):
+  | {
+      key: string;
+      channelId: string;
+      typingChannelId: string;
+      messageId: string;
+    }
+  | undefined {
   const channel = normalizeOptionalLowercaseString(event.requester?.channel);
   if (channel !== "discord") {
     return undefined;
@@ -136,12 +142,12 @@ function resolveProgressTarget(
   };
 }
 
-function logProgressFailure(api: OpenClawPluginApi, message: string, err: unknown) {
+function logProgressFailure(api: DiscordSubagentProgressApi, message: string, err: unknown) {
   api.logger.debug?.(`discord subagent progress ${message}: ${summarizeError(err)}`);
 }
 
 async function addReaction(
-  api: OpenClawPluginApi,
+  api: DiscordSubagentProgressApi,
   tracker: Pick<ParentTracker, "accountId" | "channelId" | "messageId">,
   emoji: string,
 ) {
@@ -156,7 +162,7 @@ async function addReaction(
 }
 
 async function removeReaction(
-  api: OpenClawPluginApi,
+  api: DiscordSubagentProgressApi,
   tracker: Pick<ParentTracker, "accountId" | "channelId" | "messageId">,
   emoji: string | undefined,
 ) {
@@ -173,7 +179,7 @@ async function removeReaction(
   }
 }
 
-async function sendTyping(api: OpenClawPluginApi, tracker: ParentTracker) {
+async function sendTyping(api: DiscordSubagentProgressApi, tracker: ParentTracker) {
   try {
     await sendTypingDiscord(tracker.typingChannelId, {
       cfg: api.config,
@@ -192,7 +198,11 @@ function stopTyping(tracker: ParentTracker) {
   tracker.typingExpiresAt = undefined;
 }
 
-function startTyping(api: OpenClawPluginApi, tracker: ParentTracker, config: TrackerConfig) {
+function startTyping(
+  api: DiscordSubagentProgressApi,
+  tracker: ParentTracker,
+  config: TrackerConfig,
+) {
   if (!config.typingEnabled || tracker.typingTimer) {
     return;
   }
@@ -228,7 +238,7 @@ function runningEmojiForActiveCount(
 }
 
 async function updateRunningReaction(
-  api: OpenClawPluginApi,
+  api: DiscordSubagentProgressApi,
   tracker: ParentTracker,
   config: TrackerConfig,
 ) {
@@ -246,8 +256,15 @@ async function updateRunningReaction(
   }
 }
 
+type DiscordSubagentProgressApi = {
+  config: unknown;
+  logger: {
+    debug?: (message: string) => void;
+  };
+};
+
 export async function handleDiscordSubagentProgressSpawned(
-  api: OpenClawPluginApi,
+  api: DiscordSubagentProgressApi,
   event: DiscordSubagentSpawnedEvent,
 ) {
   const runId = event.runId?.trim();
@@ -289,7 +306,7 @@ export async function handleDiscordSubagentProgressSpawned(
 }
 
 export async function handleDiscordSubagentProgressEnded(
-  api: OpenClawPluginApi,
+  api: DiscordSubagentProgressApi,
   event: DiscordSubagentEndedEvent,
 ) {
   const runId = event.runId?.trim();

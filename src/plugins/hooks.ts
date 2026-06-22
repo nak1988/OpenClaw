@@ -77,7 +77,6 @@ import type {
   PluginHookSubagentContext,
   PluginHookSubagentDeliveryTargetEvent,
   PluginHookSubagentDeliveryTargetResult,
-  PluginHookSubagentProgressEndedEvent,
   PluginHookSubagentSpawningEvent,
   PluginHookSubagentSpawningResult,
   PluginHookSubagentEndedEvent,
@@ -153,7 +152,6 @@ export type {
   PluginHookSubagentSpawningEvent,
   PluginHookSubagentSpawningResult,
   PluginHookSubagentSpawnedEvent,
-  PluginHookSubagentProgressEndedEvent,
   PluginHookSubagentEndedEvent,
   PluginHookCronChangedEvent,
   PluginHookGatewayCronDeliveryStatus,
@@ -624,7 +622,9 @@ export function createHookRunner(
         );
         const timeoutMs = getVoidHookTimeoutMs(hookName, hook);
         if (timeoutMs) {
-          await withHookTimeout(promise, timeoutMs, { unref: optionsValue.unrefTimeout ?? true });
+          await withHookTimeout(promise, timeoutMs, {
+            unref: optionsValue.unrefTimeout ?? true,
+          });
         } else {
           await promise;
         }
@@ -835,7 +835,9 @@ export function createHookRunner(
       "before_model_resolve",
       event,
       ctx,
-      { mergeResults: mergeBeforeModelResolve },
+      {
+        mergeResults: mergeBeforeModelResolve,
+      },
     );
   }
 
@@ -851,7 +853,9 @@ export function createHookRunner(
       "before_prompt_build",
       event,
       ctx,
-      { mergeResults: mergeBeforePromptBuild },
+      {
+        mergeResults: mergeBeforePromptBuild,
+      },
     );
   }
 
@@ -974,7 +978,9 @@ export function createHookRunner(
       "before_agent_finalize",
       withAgentRunId(event, ctx),
       ctx,
-      { mergeResults: mergeBeforeAgentFinalize },
+      {
+        mergeResults: mergeBeforeAgentFinalize,
+      },
     );
   }
 
@@ -1151,7 +1157,11 @@ export function createHookRunner(
           break;
         }
       } catch (err) {
-        handleHookError({ hookName: "reply_payload_sending", pluginId: hook.pluginId, error: err });
+        handleHookError({
+          hookName: "reply_payload_sending",
+          pluginId: hook.pluginId,
+          error: err,
+        });
       }
     }
 
@@ -1470,7 +1480,9 @@ export function createHookRunner(
       "subagent_spawning",
       event,
       ctx,
-      { mergeResults: mergeSubagentSpawningResult },
+      {
+        mergeResults: mergeSubagentSpawningResult,
+      },
     );
   }
 
@@ -1486,7 +1498,9 @@ export function createHookRunner(
       "subagent_delivery_target",
       event,
       ctx,
-      { mergeResults: mergeSubagentDeliveryTargetResult },
+      {
+        mergeResults: mergeSubagentDeliveryTargetResult,
+      },
     );
   }
 
@@ -1499,17 +1513,6 @@ export function createHookRunner(
     ctx: PluginHookSubagentContext,
   ): Promise<void> {
     return runVoidHook("subagent_spawned", event, ctx);
-  }
-
-  /**
-   * Run subagent_progress_ended hook.
-   * Runs in parallel (fire-and-forget).
-   */
-  async function runSubagentProgressEnded(
-    event: PluginHookSubagentProgressEndedEvent,
-    ctx: PluginHookSubagentContext,
-  ): Promise<void> {
-    return runVoidHook("subagent_progress_ended", event, ctx);
   }
 
   /**
@@ -1556,7 +1559,9 @@ export function createHookRunner(
     return runModifyingHook<
       "heartbeat_prompt_contribution",
       PluginHeartbeatPromptContributionResult
-    >("heartbeat_prompt_contribution", event, ctx, { mergeResults: mergeAgentTurnPrepare });
+    >("heartbeat_prompt_contribution", event, ctx, {
+      mergeResults: mergeAgentTurnPrepare,
+    });
   }
 
   /**
@@ -1674,7 +1679,6 @@ export function createHookRunner(
     runSubagentSpawning,
     runSubagentDeliveryTarget,
     runSubagentSpawned,
-    runSubagentProgressEnded,
     runSubagentEnded,
     // Gateway hooks
     runGatewayStart,
@@ -1694,9 +1698,5 @@ export type HookRunner = ReturnType<typeof createHookRunner>;
 
 export type SubagentLifecycleHookRunner = Pick<
   HookRunner,
-  | "hasHooks"
-  | "runSubagentSpawning"
-  | "runSubagentSpawned"
-  | "runSubagentProgressEnded"
-  | "runSubagentEnded"
+  "hasHooks" | "runSubagentSpawning" | "runSubagentSpawned" | "runSubagentEnded"
 >;

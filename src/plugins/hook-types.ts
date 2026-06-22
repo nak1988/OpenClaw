@@ -106,7 +106,6 @@ export type PluginHookName =
   | "subagent_spawning"
   | "subagent_delivery_target"
   | "subagent_spawned"
-  | "subagent_progress_ended"
   | "subagent_ended"
   /** @deprecated Use gateway_stop. */
   | "deactivate"
@@ -149,7 +148,6 @@ export const PLUGIN_HOOK_NAMES = [
   "subagent_spawning",
   "subagent_delivery_target",
   "subagent_spawned",
-  "subagent_progress_ended",
   "subagent_ended",
   "deactivate",
   "gateway_start",
@@ -830,11 +828,6 @@ export type PluginHookSubagentEndedEvent = {
   error?: string;
 };
 
-export type PluginHookSubagentProgressEndedEvent = Pick<
-  PluginHookSubagentEndedEvent,
-  "reason" | "runId" | "endedAt" | "requester" | "outcome"
->;
-
 export type PluginHookGatewayContext = {
   port?: number;
   config?: OpenClawConfig;
@@ -1213,10 +1206,6 @@ export type PluginHookHandlerMap = {
     | void;
   subagent_spawned: (
     event: PluginHookSubagentSpawnedEvent,
-    ctx: PluginHookSubagentContext,
-  ) => Promise<void> | void;
-  subagent_progress_ended: (
-    event: PluginHookSubagentProgressEndedEvent,
     ctx: PluginHookSubagentContext,
   ) => Promise<void> | void;
   subagent_ended: (
