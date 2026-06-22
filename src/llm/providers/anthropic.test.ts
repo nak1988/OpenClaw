@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SYSTEM_PROMPT_CACHE_BOUNDARY } from "../../agents/system-prompt-cache-boundary.js";
 import type { Context, Model, Tool } from "../types.js";
+import { DEFAULT_CLAUDE_CODE_VERSION } from "./claude-code-user-agent.js";
 
 const anthropicMockState = vi.hoisted(() => ({
   configs: [] as unknown[],
@@ -137,6 +138,29 @@ describe("Anthropic provider", () => {
 
     expect(config.apiKey).toBe("foundry-resource-key");
     expect(config.authToken).toBeNull();
+  });
+
+  it("sends a non-stale claude-cli user-agent on the OAuth bearer auth path", async () => {
+    const model = makeAnthropicModel();
+    const context = {
+      messages: [{ role: "user", content: "hello", timestamp: 1 }],
+    } satisfies Context;
+
+    streamAnthropic(model, context, {
+      apiKey: "sk-ant-oat01-test-token",
+    });
+
+    await vi.waitFor(() => expect(anthropicMockState.configs).toHaveLength(1));
+    const config = anthropicMockState.configs[0] as {
+      authToken?: string | null;
+      defaultHeaders?: Record<string, string | null>;
+    };
+
+    expect(config.authToken).toBe("sk-ant-oat01-test-token");
+    expect(config.defaultHeaders?.["x-app"]).toBe("cli");
+    expect(config.defaultHeaders?.["user-agent"]).toBe(`claude-cli/${DEFAULT_CLAUDE_CODE_VERSION}`);
+    // Regression guard for #94716: the previously hardcoded version is gone.
+    expect(config.defaultHeaders?.["user-agent"]).not.toContain("2.1.75");
   });
 
   it("preserves provider-signed Anthropic thinking and drops reasoning_content placeholders", async () => {
