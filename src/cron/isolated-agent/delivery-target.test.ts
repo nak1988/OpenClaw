@@ -114,6 +114,7 @@ beforeEach(() => {
   extractDeliveryInfoMock.mockReturnValue({ deliveryContext: undefined, threadId: undefined });
   normalizeTelegramTargetForDeliveryTest.mockClear();
   vi.mocked(resolveOutboundTarget).mockReset();
+  vi.mocked(maybeResolveIdLikeTarget).mockReset();
   vi.mocked(loadSessionEntry).mockReset().mockReturnValue(undefined);
   setActivePluginRegistry(
     createTestRegistry([
@@ -454,7 +455,7 @@ describe("resolveDeliveryTarget", () => {
       input: "123456789",
       accountId: undefined,
       plugin: expect.objectContaining({ id: "forum" }),
-      preferredKind: undefined,
+      preferredKind: "group",
     });
   });
 
@@ -931,7 +932,7 @@ describe("resolveDeliveryTarget", () => {
       input: "123456789",
       accountId: undefined,
       plugin: expect.objectContaining({ id: "forum" }),
-      preferredKind: undefined,
+      preferredKind: "group",
     });
   });
 

@@ -412,7 +412,7 @@ export async function resolveMessagingTarget(params: {
       channel: params.channel,
       input: raw,
       accountId: params.accountId,
-      preferredKind: params.preferredKind,
+      preferredKind: kind,
       plugin,
     });
     if (resolvedIdLikeTarget) {
