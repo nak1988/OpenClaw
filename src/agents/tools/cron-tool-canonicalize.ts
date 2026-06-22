@@ -85,6 +85,30 @@ function moveDefinedField(params: {
   return true;
 }
 
+/**
+ * Trims whitespace from known cron keys to handle malformed model outputs.
+ * Some small/local models (e.g. qwen35b via llamacpp) emit JSON with trailing
+ * whitespace in object keys (e.g. `"schedule "` instead of `"schedule"`).
+ * Only trims recognized cron keys to avoid silent field overwrites or
+ * prototype-sensitive assignments. See: https://github.com/openclaw/openclaw/issues/95407
+ */
+function trimKnownCronKeys(value: Record<string, unknown>): Record<string, unknown> {
+  const trimmed: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (CRON_RECOVERABLE_OBJECT_KEYS.has(key)) {
+      trimmed[key] = entry;
+      continue;
+    }
+    const cleanKey = key.trim();
+    if (CRON_RECOVERABLE_OBJECT_KEYS.has(cleanKey)) {
+      trimmed[cleanKey] = entry;
+    } else {
+      trimmed[key] = entry;
+    }
+  }
+  return trimmed;
+}
+
 function repairConcatenatedCronToolKeys(value: Record<string, unknown>): void {
   // Some small/local tool-call parsers can return valid JSON with adjacent cron
   // key names merged. Recover only the observed schema-specific pairs before
@@ -247,8 +271,10 @@ function canonicalizeCronToolPayload(value: Record<string, unknown>): void {
 export function canonicalizeCronToolObject(
   value: Record<string, unknown>,
 ): Record<string, unknown> {
+  // Unwrap data/job wrappers first, then trim whitespace from known keys
+  // to handle malformed model outputs (e.g. "schedule " instead of "schedule")
   const unwrapped = isRecord(value.data) ? value.data : isRecord(value.job) ? value.job : value;
-  const next = { ...unwrapped };
+  const next = trimKnownCronKeys({ ...unwrapped });
   repairConcatenatedCronToolKeys(next);
   canonicalizeCronToolSchedule(next);
   canonicalizeCronToolPayload(next);
@@ -275,11 +301,14 @@ export function recoverCronObjectFromFlatParams(params: Record<string, unknown>)
   found: boolean;
   value: Record<string, unknown>;
 } {
+  // Trim whitespace from known keys to handle malformed model outputs
+  // Some small/local models emit keys with trailing spaces (e.g. "schedule ")
+  const trimmedParams = trimKnownCronKeys(params);
   const value: Record<string, unknown> = {};
   let found = false;
-  for (const key of Object.keys(params)) {
-    if (CRON_RECOVERABLE_OBJECT_KEYS.has(key) && params[key] !== undefined) {
-      value[key] = params[key];
+  for (const key of Object.keys(trimmedParams)) {
+    if (CRON_RECOVERABLE_OBJECT_KEYS.has(key) && trimmedParams[key] !== undefined) {
+      value[key] = trimmedParams[key];
       found = true;
     }
   }
