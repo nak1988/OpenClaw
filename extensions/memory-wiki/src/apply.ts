@@ -11,8 +11,9 @@ import { compileMemoryWikiVault, type CompileMemoryWikiResult } from "./compile.
 import type { ResolvedMemoryWikiConfig } from "./config.js";
 import {
   parseWikiMarkdown,
+  readWikiPageTitle,
   renderWikiMarkdown,
-  slugifyWikiSegment,
+  resolveTitleKeyedWikiSlug,
   normalizeSourceIds,
   normalizeWikiClaims,
   type WikiClaim,
@@ -223,9 +224,16 @@ async function applyCreateSynthesisMutation(params: {
   config: ResolvedMemoryWikiConfig;
   mutation: CreateSynthesisMemoryWikiMutation;
 }): Promise<{ changed: boolean; pagePath: string; pageId: string }> {
-  const slug = slugifyWikiSegment(params.mutation.title);
-  const pagePath = path.join("syntheses", `${slug}.md`).replace(/\\/g, "/");
   const root = await fsRoot(params.config.vault.path);
+  const slug = await resolveTitleKeyedWikiSlug({
+    title: params.mutation.title,
+    readExistingTitleBySlug: async (candidate) =>
+      readWikiPageTitle(
+        await root.readText(`syntheses/${candidate}.md`).catch(() => ""),
+        candidate,
+      ),
+  });
+  const pagePath = path.join("syntheses", `${slug}.md`).replace(/\\/g, "/");
   const existing = await root.readText(pagePath).catch(() => "");
   const parsed = parseWikiMarkdown(existing);
   const pageId =
