@@ -1,4 +1,5 @@
 // Discord plugin module implements source-message subagent progress feedback.
+import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import {
   normalizeOptionalLowercaseString,
   normalizeOptionalStringifiedId,
@@ -16,6 +17,7 @@ type DiscordSubagentRequester = {
   channel?: string;
   accountId?: string;
   to?: string;
+  sourceTo?: string;
   threadId?: string | number;
   messageId?: string | number;
 };
@@ -128,7 +130,8 @@ function resolveProgressTarget(
   if (channel !== "discord") {
     return undefined;
   }
-  const channelId = channelIdFromTarget(event.requester?.to);
+  const channelId =
+    channelIdFromTarget(event.requester?.sourceTo) ?? channelIdFromTarget(event.requester?.to);
   const messageId = normalizeOptionalStringifiedId(event.requester?.messageId);
   if (!channelId || !messageId) {
     return undefined;
@@ -257,7 +260,7 @@ async function updateRunningReaction(
 }
 
 type DiscordSubagentProgressApi = {
-  config: unknown;
+  config: OpenClawConfig;
   logger: {
     debug?: (message: string) => void;
   };

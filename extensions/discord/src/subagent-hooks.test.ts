@@ -167,6 +167,7 @@ function createSpawnEvent(overrides?: {
     channel?: string;
     accountId?: string | undefined;
     to?: string;
+    sourceTo?: string;
     threadId?: string;
   };
   threadRequested?: boolean;
@@ -179,6 +180,7 @@ function createSpawnEvent(overrides?: {
     channel: string;
     accountId?: string;
     to: string;
+    sourceTo?: string;
     threadId?: string;
   };
   threadRequested: boolean;
@@ -321,6 +323,7 @@ describe("discord subagent hook handlers", () => {
         channel: "discord",
         accountId: "work",
         to: "channel:thread-1",
+        sourceTo: "channel:123",
         threadId: "thread-1",
       },
     });
@@ -576,6 +579,82 @@ describe("discord subagent hook handlers", () => {
     const typingCallsAfterEnd = hookMocks.sendTypingDiscord.mock.calls.length;
     await vi.advanceTimersByTimeAsync(200);
     expect(hookMocks.sendTypingDiscord).toHaveBeenCalledTimes(typingCallsAfterEnd);
+  });
+
+  it("targets subagent progress reactions at the source channel when typing targets a thread", async () => {
+    vi.useFakeTimers();
+    const handlers = registerHandlersForTest({
+      channels: {
+        discord: {
+          subagentProgress: {
+            enabled: true,
+            typing: {
+              intervalMs: 100,
+              maxDurationMs: 1_000,
+            },
+          },
+        },
+      },
+    });
+    const spawned = getRequiredHookHandler(handlers, "subagent_spawned");
+    const requester = {
+      channel: "discord",
+      accountId: "work",
+      to: "channel:thread-1",
+      sourceTo: "channel:123",
+      threadId: "thread-1",
+      messageId: "msg-1",
+    };
+
+    await spawned(
+      {
+        runId: "run-thread-progress",
+        childSessionKey: "agent:main:subagent:child-thread-progress",
+        agentId: "main",
+        mode: "run",
+        threadRequested: true,
+        requester,
+      },
+      {},
+    );
+
+    expect(hookMocks.reactMessageDiscord).toHaveBeenCalledWith("123", "msg-1", "1️⃣", {
+      cfg: expect.any(Object),
+      accountId: "work",
+    });
+    expect(hookMocks.sendTypingDiscord).toHaveBeenCalledWith("thread-1", {
+      cfg: expect.any(Object),
+      accountId: "work",
+    });
+
+    await handleDiscordSubagentProgressEnded(
+      {
+        config: {
+          channels: {
+            discord: {
+              subagentProgress: {
+                enabled: true,
+              },
+            },
+          },
+        },
+        logger: { debug: vi.fn() },
+      },
+      {
+        runId: "run-thread-progress",
+        outcome: "error",
+        requester,
+      },
+    );
+
+    expect(hookMocks.removeReactionDiscord).toHaveBeenCalledWith("123", "msg-1", "1️⃣", {
+      cfg: expect.any(Object),
+      accountId: "work",
+    });
+    expect(hookMocks.reactMessageDiscord).toHaveBeenLastCalledWith("123", "msg-1", "🔴", {
+      cfg: expect.any(Object),
+      accountId: "work",
+    });
   });
 
   it("cleans up persistent session progress from the internal progress-ended hook", async () => {
@@ -1037,6 +1116,7 @@ describe("discord subagent hook handlers", () => {
         channel: "discord",
         accountId: "work",
         to: "channel:777",
+        sourceTo: "channel:123",
         threadId: "777",
       },
     });
