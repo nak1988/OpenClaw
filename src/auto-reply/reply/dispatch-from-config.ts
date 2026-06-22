@@ -1575,6 +1575,7 @@ export async function dispatchReplyFromConfig(
   let { hookContext, inboundClaimContext, inboundClaimEvent } = buildHookState(hookCtx);
   const { isGroup, groupId } = hookContext;
   let hookMediaPrepared = false;
+  let hookMediaMetadataStaged = false;
   const prepareHookMediaMetadata = async () => {
     if (hookMediaPrepared) {
       return;
@@ -1593,8 +1594,22 @@ export async function dispatchReplyFromConfig(
       }),
     );
     if (staged) {
+      hookMediaMetadataStaged = true;
       ({ hookContext, inboundClaimContext, inboundClaimEvent } = buildHookState(hookCtx));
     }
+  };
+  const buildMessageReceivedHookContext = () => {
+    if (hookMediaMetadataStaged || !normalizeOptionalString(ctx.MediaRemoteHost)) {
+      return hookContext;
+    }
+    const messageReceivedCtx = { ...hookCtx };
+    delete messageReceivedCtx.MediaPath;
+    delete messageReceivedCtx.MediaPaths;
+    delete messageReceivedCtx.MediaUrl;
+    delete messageReceivedCtx.MediaUrls;
+    delete messageReceivedCtx.MediaType;
+    delete messageReceivedCtx.MediaTypes;
+    return buildHookState(messageReceivedCtx).hookContext;
   };
 
   // Check if we should route replies to originating channel instead of dispatcher.
@@ -2153,11 +2168,11 @@ export async function dispatchReplyFromConfig(
   const hasMessageReceivedHookConsumer =
     ctx.SuppressMessageReceivedHooks !== true && hookRunner?.hasHooks("message_received") === true;
   if (hasMessageReceivedHookConsumer) {
-    await prepareHookMediaMetadata();
+    const messageReceivedHookContext = buildMessageReceivedHookContext();
     fireAndForgetHook(
       hookRunner.runMessageReceived(
-        toPluginMessageReceivedEvent(hookContext),
-        toPluginMessageContext(hookContext),
+        toPluginMessageReceivedEvent(messageReceivedHookContext),
+        toPluginMessageContext(messageReceivedHookContext),
       ),
       "dispatch-from-config: message_received plugin hook failed",
     );
@@ -2165,10 +2180,11 @@ export async function dispatchReplyFromConfig(
 
   // Bridge to internal hooks (HOOK.md discovery system) - refs #8807
   if (ctx.SuppressMessageReceivedHooks !== true && sessionKey) {
+    const messageReceivedHookContext = buildMessageReceivedHookContext();
     fireAndForgetHook(
       triggerInternalHook(
         createInternalHookEvent("message", "received", sessionKey, {
-          ...toInternalMessageReceivedContext(hookContext),
+          ...toInternalMessageReceivedContext(messageReceivedHookContext),
           timestamp,
         }),
       ),
