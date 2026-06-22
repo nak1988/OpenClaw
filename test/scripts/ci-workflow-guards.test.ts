@@ -464,7 +464,9 @@ describe("ci workflow guards", () => {
     expect(nodeTestJob["timeout-minutes"]).toBe("${{ matrix.timeout_minutes || 60 }}");
     expect(runStep.env.OPENCLAW_VITEST_NO_OUTPUT_TIMEOUT_MS).toBe("300000");
     expect(runStep.env.OPENCLAW_VITEST_NO_OUTPUT_RETRY).toBe("1");
-    expect(runStep.env.OPENCLAW_TEST_PROJECTS_PARALLEL).toBe("2");
+    expect(runStep.env.OPENCLAW_TEST_PROJECTS_PARALLEL).toBe(
+      "${{ matrix.shard_name == 'core-tooling' && '1' || '2' }}",
+    );
   });
 
   it("uploads a CI timing summary after the run lanes finish", () => {
