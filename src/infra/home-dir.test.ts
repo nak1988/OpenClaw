@@ -1,6 +1,6 @@
 // Tests OpenClaw home directory resolution.
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   expandHomePrefix,
   resolveEffectiveHomeDir,
@@ -147,7 +147,7 @@ describe("resolveRequiredHomeDir", () => {
       homedir: () => {
         throw new Error("no home");
       },
-      expected: process.cwd(),
+      expected: path.resolve(process.cwd()),
     },
     {
       name: "returns a fully resolved path for OPENCLAW_HOME",
@@ -161,7 +161,7 @@ describe("resolveRequiredHomeDir", () => {
       homedir: () => {
         throw new Error("no home");
       },
-      expected: process.cwd(),
+      expected: path.resolve(process.cwd()),
     },
   ])("$name", ({ env, homedir, expected }) => {
     expect(resolveRequiredHomeDir(env, homedir)).toBe(expected);
@@ -268,5 +268,33 @@ describe("resolveOsHomeRelativePath", () => {
         } as NodeJS.ProcessEnv,
       }),
     ).toBe(path.resolve("/home/alice/docs"));
+  });
+});
+
+describe("resolveRequiredHomeDir (deleted cwd)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("falls back to the running Node binary dir when no home source exists and cwd was deleted", () => {
+    // Every home source is unavailable and the launch cwd is gone: os.homedir()
+    // is already empty here (otherwise resolveEffectiveHomeDir would have used
+    // it), so the fallback must be a non-empty, non-shared directory. The Node
+    // binary dir is guaranteed to exist and avoids shared tmpdir state writes.
+    const cwdSpy = vi.spyOn(process, "cwd").mockImplementation(() => {
+      throw Object.assign(new Error("ENOENT: no such file or directory, uv_cwd"), {
+        code: "ENOENT",
+      });
+    });
+
+    try {
+      expect(
+        resolveRequiredHomeDir({} as NodeJS.ProcessEnv, () => {
+          throw new Error("no home");
+        }),
+      ).toBe(path.resolve(path.dirname(process.execPath)));
+    } finally {
+      cwdSpy.mockRestore();
+    }
   });
 });
