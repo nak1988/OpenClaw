@@ -248,19 +248,19 @@ async function updateRunningReaction(
   api: DiscordSubagentProgressApi,
   tracker: ParentTracker,
   config: TrackerConfig,
-) {
+): Promise<boolean> {
   if (!config.reactionsEnabled) {
-    return;
+    return true;
   }
+  const previousEmoji = tracker.runningEmoji;
   const nextEmoji = runningEmojiForActiveCount(tracker.activeRunIds.size, config);
-  if (tracker.runningEmoji === nextEmoji) {
-    return;
+  if (previousEmoji === nextEmoji) {
+    return true;
   }
-  await removeReaction(api, tracker, tracker.runningEmoji);
+  const removed = await removeReaction(api, tracker, previousEmoji);
   tracker.runningEmoji = nextEmoji;
-  if (nextEmoji) {
-    await addReaction(api, tracker, nextEmoji);
-  }
+  const added = nextEmoji ? await addReaction(api, tracker, nextEmoji) : true;
+  return removed && added;
 }
 
 async function cleanupSourceMessageFromEvent(
@@ -368,14 +368,12 @@ export async function handleDiscordSubagentProgressEnded(
     return cleanupSourceMessageFromEvent(api, target, account.accountId, config, event);
   }
   tracker.activeRunIds.delete(runId);
-  await updateRunningReaction(api, tracker, config);
-  if (config.reactionsEnabled) {
-    if (event.outcome && event.outcome !== "ok") {
-      await addReaction(api, tracker, config.failureEmoji);
-    }
+  let handled = await updateRunningReaction(api, tracker, config);
+  if (config.reactionsEnabled && event.outcome && event.outcome !== "ok") {
+    handled = (await addReaction(api, tracker, config.failureEmoji)) && handled;
   }
   cleanupTracker(target.key, tracker);
-  return true;
+  return handled;
 }
 
 export function resetDiscordSubagentProgressForTest() {

@@ -800,6 +800,192 @@ describe("discord subagent hook handlers", () => {
     expect(removeReactionDiscordEmojis()).toEqual(["one", "two"]);
   });
 
+  it("keeps tracked cleanup retryable when count reaction removal fails", async () => {
+    const handlers = registerHandlersForTest({
+      channels: {
+        discord: {
+          subagentProgress: {
+            enabled: true,
+          },
+        },
+      },
+    });
+    const spawned = getRequiredHookHandler(handlers, "subagent_spawned");
+    const requester = {
+      channel: "discord",
+      accountId: "work",
+      to: "channel:123",
+      messageId: "msg-1",
+    };
+
+    await spawned(
+      {
+        runId: "run-retry-remove",
+        childSessionKey: "agent:main:subagent:retry-remove",
+        agentId: "main",
+        mode: "run",
+        threadRequested: false,
+        requester,
+      },
+      {},
+    );
+    hookMocks.removeReactionDiscord.mockRejectedValueOnce(new Error("discord unavailable"));
+
+    const handled = await handleDiscordSubagentProgressEnded(
+      {
+        config: {
+          channels: {
+            discord: {
+              subagentProgress: {
+                enabled: true,
+              },
+            },
+          },
+        },
+        logger: { debug: vi.fn() },
+      },
+      {
+        runId: "run-retry-remove",
+        outcome: "ok",
+        requester,
+      },
+    );
+
+    expect(handled).toBe(false);
+    expect(hookMocks.removeReactionDiscord).toHaveBeenCalledWith("123", "msg-1", "1️⃣", {
+      cfg: expect.any(Object),
+      accountId: "work",
+    });
+  });
+
+  it("keeps tracked cleanup retryable when count reaction add fails", async () => {
+    const handlers = registerHandlersForTest({
+      channels: {
+        discord: {
+          subagentProgress: {
+            enabled: true,
+          },
+        },
+      },
+    });
+    const spawned = getRequiredHookHandler(handlers, "subagent_spawned");
+    const requester = {
+      channel: "discord",
+      accountId: "work",
+      to: "channel:123",
+      messageId: "msg-1",
+    };
+    const spawnRun = (runId: string) =>
+      spawned(
+        {
+          runId,
+          childSessionKey: `agent:main:subagent:${runId}`,
+          agentId: "main",
+          mode: "run",
+          threadRequested: false,
+          requester,
+        },
+        {},
+      );
+
+    for (const runId of ["run-1", "run-2", "run-3"]) {
+      await spawnRun(runId);
+    }
+    hookMocks.reactMessageDiscord.mockRejectedValueOnce(new Error("discord unavailable"));
+
+    const handled = await handleDiscordSubagentProgressEnded(
+      {
+        config: {
+          channels: {
+            discord: {
+              subagentProgress: {
+                enabled: true,
+              },
+            },
+          },
+        },
+        logger: { debug: vi.fn() },
+      },
+      {
+        runId: "run-3",
+        outcome: "ok",
+        requester,
+      },
+    );
+
+    expect(handled).toBe(false);
+    expect(hookMocks.removeReactionDiscord).toHaveBeenLastCalledWith("123", "msg-1", "3️⃣", {
+      cfg: expect.any(Object),
+      accountId: "work",
+    });
+    expect(hookMocks.reactMessageDiscord).toHaveBeenLastCalledWith("123", "msg-1", "2️⃣", {
+      cfg: expect.any(Object),
+      accountId: "work",
+    });
+  });
+
+  it("keeps tracked cleanup retryable when failure marker add fails", async () => {
+    const handlers = registerHandlersForTest({
+      channels: {
+        discord: {
+          subagentProgress: {
+            enabled: true,
+          },
+        },
+      },
+    });
+    const spawned = getRequiredHookHandler(handlers, "subagent_spawned");
+    const requester = {
+      channel: "discord",
+      accountId: "work",
+      to: "channel:123",
+      messageId: "msg-1",
+    };
+
+    await spawned(
+      {
+        runId: "run-retry-failure-marker",
+        childSessionKey: "agent:main:subagent:retry-failure-marker",
+        agentId: "main",
+        mode: "run",
+        threadRequested: false,
+        requester,
+      },
+      {},
+    );
+    hookMocks.reactMessageDiscord.mockRejectedValueOnce(new Error("discord unavailable"));
+
+    const handled = await handleDiscordSubagentProgressEnded(
+      {
+        config: {
+          channels: {
+            discord: {
+              subagentProgress: {
+                enabled: true,
+              },
+            },
+          },
+        },
+        logger: { debug: vi.fn() },
+      },
+      {
+        runId: "run-retry-failure-marker",
+        outcome: "error",
+        requester,
+      },
+    );
+
+    expect(handled).toBe(false);
+    expect(hookMocks.removeReactionDiscord).toHaveBeenCalledWith("123", "msg-1", "1️⃣", {
+      cfg: expect.any(Object),
+      accountId: "work",
+    });
+    expect(hookMocks.reactMessageDiscord).toHaveBeenLastCalledWith("123", "msg-1", "🔴", {
+      cfg: expect.any(Object),
+      accountId: "work",
+    });
+  });
+
   it("leaves a durable failure reaction when a Discord subagent ends non-ok", async () => {
     const handlers = registerHandlersForTest({
       channels: {
