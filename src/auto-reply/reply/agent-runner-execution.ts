@@ -1564,6 +1564,7 @@ export function resolveRunAfterAutoFallbackPrimaryProbeRecheck(params: {
 export async function runAgentTurnWithFallback(params: {
   commandBody: string;
   transcriptCommandBody?: string;
+  rawBody?: string;
   followupRun: FollowupRun;
   sessionCtx: TemplateContext;
   replyThreading?: TemplateContext["ReplyThreading"];
@@ -2374,6 +2375,7 @@ export async function runAgentTurnWithFallback(params: {
                     currentInboundEventKind: params.followupRun.currentInboundEventKind,
                     currentInboundContext: params.followupRun.currentInboundContext,
                     inputProvenance: params.followupRun.run.inputProvenance,
+                    rawBody: params.rawBody ?? params.followupRun.rawBody,
                     provider: cliExecutionProvider,
                     model,
                     thinkLevel: params.followupRun.run.thinkLevel,
@@ -2524,6 +2526,7 @@ export async function runAgentTurnWithFallback(params: {
                     userTurnTranscriptRecorder,
                     currentInboundEventKind: params.followupRun.currentInboundEventKind,
                     currentInboundContext: params.followupRun.currentInboundContext,
+                    rawBody: params.rawBody ?? params.followupRun.rawBody,
                     extraSystemPrompt: params.followupRun.run.extraSystemPrompt,
                     sourceReplyDeliveryMode: params.followupRun.run.sourceReplyDeliveryMode,
                     forceMessageTool:
