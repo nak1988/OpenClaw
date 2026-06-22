@@ -20,6 +20,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve as pathResolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1040,7 +1041,59 @@ export function isDirectPostinstallInvocation(params = {}) {
   }
 }
 
+/** @returns {boolean} true unless the value is falsy, "0", or "false" */
+function isTruthyEnvValue(value) {
+  return value !== undefined && value !== "" && value !== "0" && value !== "false";
+}
+
+/**
+ * Check whether a gateway process appears to be running on the default port.
+ * If so, print a visible warning that the gateway should be restarted so it
+ * picks up the newly installed dist files rather than holding stale ESM
+ * module caches from the previous install.
+ *
+ * This is best-effort: the check may miss gateways on non-default ports,
+ * behind TLS proxies, or in containers. Even when it succeeds, restart is
+ * the user's responsibility — we only warn.
+ */
+async function warnIfGatewayNeedsRestart() {
+  const envVar = process.env.OPENCLAW_DISABLE_POSTINSTALL_RESTART_WARNING;
+  if (isTruthyEnvValue(envVar)) {
+    return;
+  }
+  const defaultPort = 18789;
+  try {
+    await new Promise((resolve, reject) => {
+      const socket = connect(defaultPort, "127.0.0.1", () => {
+        socket.end();
+        resolve(undefined);
+      });
+      socket.once("error", reject);
+      socket.setTimeout(1000, () => {
+        socket.destroy();
+        reject(new Error("timeout"));
+      });
+    });
+    console.warn("");
+    console.warn("  ╔══════════════════════════════════════════════════════════════╗");
+    console.warn("  ║  WARNING: OpenClaw gateway restart recommended              ║");
+    console.warn("  ║                                                              ║");
+    console.warn("  ║  The OpenClaw package has been updated but the running       ║");
+    console.warn("  ║  gateway process still holds cached module references from   ║");
+    console.warn("  ║  the previous install. Inbound messages may fail with        ║");
+    console.warn("  ║  ERR_MODULE_NOT_FOUND until the gateway is restarted.        ║");
+    console.warn("  ║                                                              ║");
+    console.warn("  ║  Run:  openclaw gateway restart                              ║");
+    console.warn("  ╚══════════════════════════════════════════════════════════════╝");
+    console.warn("");
+  } catch {
+    // Gateway is not running on the default port, or probe failed.
+    // Either way, nothing to warn about.
+  }
+}
+
 if (isDirectPostinstallInvocation()) {
   runBundledPluginPostinstall();
   await runPluginRegistryPostinstallMigration();
+  await warnIfGatewayNeedsRestart();
 }
