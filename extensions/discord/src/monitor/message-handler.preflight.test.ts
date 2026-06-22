@@ -654,6 +654,102 @@ describe("preflightDiscordMessage", () => {
     ).toBe("default");
   });
 
+  it("drops standalone bot operational telemetry before Discord model dispatch", async () => {
+    const channelId = "channel-bot-telemetry";
+    const guildId = "guild-bot-telemetry";
+
+    for (const [index, content] of [
+      '📚 skill_view: "hermes-agent"',
+      '🔍 session_search: "GPT-Trader"',
+      '📖 read_file: "/tmp/example.md"',
+      "💻 terminal ```pnpm test```",
+      "📋 todo: updated task list",
+      "📦 Preflight compression...",
+      "🗜️ Compacting context...",
+      "⏳ Working — 3 min...",
+      "⚡ Interrupting current task...",
+      "💾 Self-improvement review...",
+      "🔧 patch: message-handler.preflight.ts",
+      "🔎 search_files: telemetry detector",
+      "✍️ write_file: state/evidence/example.md",
+      "⚙️ process: wait ci",
+      "🔀 delegate_task: review diff",
+      "toolResult-only message",
+      "tool calls: read_file, terminal",
+      "tool call: bash",
+    ].entries()) {
+      const message = createDiscordMessage({
+        id: `m-bot-telemetry-${index}`,
+        channelId,
+        content,
+        author: { id: "1517043679724966128", bot: true, username: "Hermes" },
+      });
+
+      await expect(
+        runGuildPreflight({
+          channelId,
+          guildId,
+          message,
+          discordConfig: { allowBots: true } as DiscordConfig,
+          guildEntries: {
+            [guildId]: {
+              requireMention: false,
+              ignoreOtherMentions: false,
+            },
+          },
+        }),
+      ).resolves.toBeNull();
+    }
+  });
+
+  it("keeps non-Hermes bot messages with operational telemetry-shaped text", async () => {
+    const channelId = "channel-bot-telemetry-other-bot";
+    const guildId = "guild-bot-telemetry-other-bot";
+    const message = createDiscordMessage({
+      id: "m-bot-telemetry-other-bot",
+      channelId,
+      content: "tool call: bash",
+      author: { id: "relay-bot", bot: true, username: "Relay" },
+    });
+
+    await expect(
+      runGuildPreflight({
+        channelId,
+        guildId,
+        message,
+        discordConfig: { allowBots: true } as DiscordConfig,
+        guildEntries: {
+          [guildId]: {
+            requireMention: false,
+            ignoreOtherMentions: false,
+          },
+        },
+      }),
+    ).resolves.not.toBeNull();
+  });
+
+  it("keeps regular bot-authored collaboration that mentions operational terms", async () => {
+    const channelId = "channel-bot-telemetry-keep";
+    const guildId = "guild-bot-telemetry-keep";
+    const message = createDiscordMessage({
+      id: "m-bot-telemetry-keep",
+      channelId,
+      content:
+        "Hermes review: the prior tool calls were useful; Claw check, do you agree? <@openclaw-bot>",
+      mentionedUsers: [{ id: "openclaw-bot" }],
+      author: { id: "1517043679724966128", bot: true, username: "Hermes" },
+    });
+
+    await expect(
+      runGuildPreflight({
+        channelId,
+        guildId,
+        message,
+        discordConfig: { allowBots: true } as DiscordConfig,
+      }),
+    ).resolves.not.toBeNull();
+  });
+
   it("passes bot-loop protection facts for accepted bot-authored Discord messages (#58789)", async () => {
     const channelId = "channel-bot-loop";
     const guildId = "guild-bot-loop";

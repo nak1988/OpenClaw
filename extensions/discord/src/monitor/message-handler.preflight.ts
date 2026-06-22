@@ -83,6 +83,57 @@ const DISCORD_HISTORY_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
 const DISCORD_HISTORY_MEDIA_IDLE_TIMEOUT_MS = 1_000;
 const DISCORD_HISTORY_MEDIA_TOTAL_TIMEOUT_MS = 3_000;
 
+const HERMES_DISCORD_BOT_IDS = new Set(["1517043679724966128"]);
+
+const DISCORD_OPERATIONAL_TELEMETRY_PREFIXES = [
+  "📚 skill_view",
+  "🔍 session_search",
+  "📖 read_file",
+  "💻 terminal",
+  "📋 todo",
+  "📦 preflight compression",
+  "🗜️ compacting context",
+  "⏳ working",
+  "⚡ interrupting current task",
+  "💾 self-improvement review",
+  "🔧 patch",
+  "🔎 search_files",
+  "✍️ write_file",
+  "⚙️ process",
+  "🔀 delegate_task",
+];
+
+function normalizeDiscordOperationalTelemetryText(text: string) {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function isStandaloneDiscordOperationalTelemetry(text: string) {
+  const normalized = normalizeDiscordOperationalTelemetryText(text);
+  if (!normalized) {
+    return false;
+  }
+  const lower = normalized.toLowerCase();
+  if (DISCORD_OPERATIONAL_TELEMETRY_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+    return true;
+  }
+  if (/^toolresult-only messages?\b/i.test(normalized)) {
+    return true;
+  }
+  return /^tool calls?:\s*\S+/i.test(normalized);
+}
+
+function isHermesStandaloneOperationalTelemetry(params: {
+  author: User;
+  message: DiscordMessagePreflightContext["message"];
+}) {
+  if (!params.author.bot || !HERMES_DISCORD_BOT_IDS.has(params.author.id)) {
+    return false;
+  }
+  return isStandaloneDiscordOperationalTelemetry(
+    resolveDiscordMessageText(params.message, { includeForwarded: false }),
+  );
+}
+
 function resolveDiscordPreflightConversationKind(params: {
   isGuildMessage: boolean;
   channelType?: ChannelType;
@@ -304,6 +355,11 @@ export async function preflightDiscordMessage(
     member: params.data.member,
     pluralkitInfo,
   });
+
+  if (!sender.isPluralKit && isHermesStandaloneOperationalTelemetry({ author, message })) {
+    logVerbose(`discord: drop Hermes operational telemetry message ${message.id}`);
+    return null;
+  }
 
   if (author.bot) {
     if (allowBotsMode === "off" && !sender.isPluralKit) {
