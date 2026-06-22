@@ -30,6 +30,7 @@ import {
 } from "./legacy-store-migration.js";
 import {
   formatLegacyIssuePreview,
+  formatUnresolvedShellPromptAdvisory,
   mergeLegacyCronJobs,
   mergeRuntimeEntryIntoConfigJob,
   needsSqliteProjectionBackfill,
@@ -336,9 +337,24 @@ export async function maybeRepairLegacyCronStore(params: {
   const normalized = normalizeStoredCronJobs(rawJobs);
   const notifyCount = rawJobs.filter((job) => job.notify === true).length;
   const dreamingStaleCount = countStaleDreamingJobs(rawJobs);
-  const previewLines = formatLegacyIssuePreview(normalized.issues, {
-    unresolvedAgentTurnShellToolPrompt: normalized.unresolvedAgentTurnShellToolPromptJobs,
-  });
+
+  // Emit a standalone informational advisory for isolated agent-turn cron jobs
+  // whose prompt drives shell/process tools. These are a supported shape, not
+  // a legacy store issue, so `doctor --fix` cannot and need not act on them.
+  // The advisory is routed through note() rather than the auto-repair preview
+  // so that it never carries a "Repair with openclaw doctor --fix" promise.
+  const shellPromptAdvisory = formatUnresolvedShellPromptAdvisory(
+    normalized.unresolvedAgentTurnShellToolPromptJobs,
+  );
+  if (shellPromptAdvisory) {
+    note(shellPromptAdvisory, "Cron");
+  }
+
+  // Build preview lines for auto-repairable issues only (exclude the
+  // shell-prompt advisory which is already emitted above).
+  const autoFixableIssues = { ...normalized.issues };
+  delete autoFixableIssues.unresolvedAgentTurnShellToolPrompt;
+  const previewLines = formatLegacyIssuePreview(autoFixableIssues);
   if (legacyStoreDetected) {
     previewLines.unshift(
       legacyImportCount > 0

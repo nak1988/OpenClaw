@@ -22,6 +22,23 @@ function formatJobNameList(names: string[] | undefined): string {
   return remaining > 0 ? `: ${preview.join(", ")} (+${remaining} more)` : `: ${preview.join(", ")}`;
 }
 
+/** Build informational advisory for isolated agent-turn cron jobs that use
+ *  shell/process tools from their prompt. These are a supported shape, not
+ *  a legacy store issue, so `doctor --fix` cannot and need not act on them. */
+export function formatUnresolvedShellPromptAdvisory(jobNames: string[]): string {
+  if (jobNames.length === 0) {
+    return "";
+  }
+  const count = jobNames.length;
+  const label = `${count} isolated cron ${count === 1 ? "job" : "jobs"} drive${count === 1 ? "s" : ""} shell/process tools from the agent prompt`;
+  const nameList = formatJobNameList(jobNames);
+  return [
+    `${label} and keep${count === 1 ? "s" : ""} running as-is${nameList}.`,
+    `- This is a supported shape, not a legacy store row, so \`openclaw doctor --fix\` cannot convert ${count === 1 ? "it" : "them"} and the finding is informational only.`,
+    `- For a deterministic run, recreate the job as a command cron job (\`openclaw cron add ... --command "<shell>"\`).`,
+  ].join("\n");
+}
+
 /** Convert legacy cron issue counts into doctor preview lines. */
 export function formatLegacyIssuePreview(
   issues: CronLegacyIssueCounts,

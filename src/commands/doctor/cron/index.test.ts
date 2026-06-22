@@ -1042,6 +1042,124 @@ describe("maybeRepairLegacyCronStore", () => {
     expectNoteContaining("Unable to read cron job store at", "Cron");
     expectNoteContaining("later health checks will continue", "Cron");
   });
+
+  it("emits an informational advisory for isolated shell-prompt cron jobs without promising --fix (#94655)", async () => {
+    const storePath = await makeTempStorePath();
+    await writeCurrentCronStore(storePath, [
+      {
+        id: "shell-prompt-job",
+        name: "Shell prompt job",
+        enabled: true,
+        createdAtMs: Date.parse("2026-05-01T00:00:00.000Z"),
+        updatedAtMs: Date.parse("2026-05-01T00:00:00.000Z"),
+        schedule: { kind: "cron", expr: "0 9 * * *", tz: "UTC" },
+        sessionTarget: "isolated",
+        wakeMode: "now",
+        payload: {
+          kind: "agentTurn",
+          message: "Run `python3 scripts/check_mail.py` and report results.",
+          toolsAllow: ["bash", "read"],
+        },
+        state: {},
+      },
+    ]);
+    const prompter = makePrompter(true);
+
+    await maybeRepairLegacyCronStore({
+      cfg: createCronConfig(storePath),
+      options: {},
+      prompter,
+    });
+
+    // The shell-prompt advisory is emitted as a standalone Cron note.
+    expectNoteContaining(
+      "1 isolated cron job drives shell/process tools from the agent prompt",
+      "Cron",
+    );
+    expectNoteContaining("keeps running as-is", "Cron");
+    expectNoteContaining(
+      "`openclaw doctor --fix` cannot convert it and the finding is informational only",
+      "Cron",
+    );
+
+    // Must NOT show the auto-repair "Cron store issues detected" banner or
+    // promise a `doctor --fix` repair for this supported job shape.
+    expectNoNoteContaining("Cron store issues detected", "Cron");
+    expectNoNoteContaining("Repair with `openclaw doctor --fix`", "Cron");
+
+    // No repair confirmation should be prompted for an informational-only advisory.
+    expect(prompter.confirm).not.toHaveBeenCalled();
+
+    // The persisted job must remain unchanged (no mutation for shell-prompt jobs).
+    const jobs = await readPersistedJobs(storePath);
+    const job = requirePersistedJob(jobs, 0);
+    expect(job.id).toBe("shell-prompt-job");
+    const payload = requireRecord(job.payload, "cron payload");
+    expect(payload.message).toBe("Run `python3 scripts/check_mail.py` and report results.");
+    expect(payload.toolsAllow).toEqual(["bash", "read"]);
+  });
+
+  it("still shows the auto-repair note when shell-prompt jobs coexist with auto-fixable issues (#94655)", async () => {
+    const storePath = await makeTempStorePath();
+    await writeCurrentCronStore(storePath, [
+      {
+        id: "shell-prompt-job",
+        name: "Shell prompt job",
+        enabled: true,
+        createdAtMs: Date.parse("2026-05-01T00:00:00.000Z"),
+        updatedAtMs: Date.parse("2026-05-01T00:00:00.000Z"),
+        schedule: { kind: "cron", expr: "0 9 * * *", tz: "UTC" },
+        sessionTarget: "isolated",
+        wakeMode: "now",
+        payload: {
+          kind: "agentTurn",
+          message: "Run `python3 scripts/check_mail.py` and report results.",
+          toolsAllow: ["bash", "read"],
+        },
+        state: {},
+      },
+      {
+        id: "notify-job",
+        name: "Notify job",
+        enabled: true,
+        createdAtMs: Date.parse("2026-05-01T00:00:00.000Z"),
+        updatedAtMs: Date.parse("2026-05-01T00:00:00.000Z"),
+        schedule: { kind: "cron", expr: "0 10 * * *", tz: "UTC" },
+        sessionTarget: "main",
+        wakeMode: "now",
+        payload: {
+          kind: "systemEvent",
+          text: "Report",
+        },
+        notify: true,
+        state: {},
+      },
+    ]);
+    const prompter = makePrompter(true);
+
+    await maybeRepairLegacyCronStore({
+      cfg: createCronConfig(storePath),
+      options: {},
+      prompter,
+    });
+
+    // Shell-prompt advisory still emitted.
+    expectNoteContaining(
+      "1 isolated cron job drives shell/process tools from the agent prompt",
+      "Cron",
+    );
+    expectNoteContaining(
+      "`openclaw doctor --fix` cannot convert it and the finding is informational only",
+      "Cron",
+    );
+
+    // Auto-repair banner still appears for the auto-fixable notify issue.
+    expectNoteContaining("Cron store issues detected", "Cron");
+    expectNoteContaining("1 job still uses legacy `notify: true`", "Cron");
+
+    // Repair confirmation is prompted because auto-fixable issues exist.
+    expect(prompter.confirm).toHaveBeenCalled();
+  });
 });
 
 describe("legacy WhatsApp crontab health check", () => {
