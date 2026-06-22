@@ -6257,9 +6257,11 @@ describe("dispatchReplyFromConfig", () => {
         sessionCtx: MsgContext;
         sessionKey?: string;
         workspaceDir?: string;
+        remoteMediaMode?: string;
       };
       expect(params.sessionKey).toBe("agent:main:imessage:direct:user");
       expect(params.workspaceDir).toContain(".openclaw/workspace");
+      expect(params.remoteMediaMode).toBe("cache");
       params.ctx.MediaPath = stagedPath;
       params.ctx.MediaPaths = [stagedPath];
       params.ctx.MediaUrl = stagedPath;
@@ -6342,7 +6344,9 @@ describe("dispatchReplyFromConfig", () => {
 
     expect(result).toEqual({ queuedFinal: false, counts: { tool: 0, block: 0, final: 0 } });
     expect(order).toEqual(["stage", "claim"]);
-    expect(ctx.MediaStaged).toBe(true);
+    expect(ctx.MediaStaged).not.toBe(true);
+    expect(ctx.MediaPath).toBe(rawPath);
+    expect(ctx.MediaPaths).toEqual([rawPath]);
     expect(stageSandboxMediaMocks.stageSandboxMedia).toHaveBeenCalledTimes(1);
     expect(sessionBindingMocks.touch).toHaveBeenCalledWith("binding-imessage-codex-media");
     expect(hookMocks.runner.runInboundClaim).not.toHaveBeenCalled();

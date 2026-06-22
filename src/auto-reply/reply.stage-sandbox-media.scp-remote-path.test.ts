@@ -206,4 +206,61 @@ describe("stageSandboxMedia scp remote paths", () => {
       });
     });
   });
+
+  it("uses absolute remote cache paths in cache mode even when sandbox staging is available", async () => {
+    await withSandboxMediaTempHome("openclaw-triggers-", async (home) => {
+      const { cfg, workspaceDir, sessionKey } = createRemoteStageParams(home);
+      const sandboxWorkspace = join(home, "sandbox-workspace");
+      vi.mocked(sandboxMocks.ensureSandboxWorkspaceForSession).mockResolvedValue({
+        workspaceDir: sandboxWorkspace,
+        workspaceAccess: "workspace-write",
+      });
+      const remotePath = "/Users/demo/Library/Messages/Attachments/ab/cd/photo.jpg";
+      const { ctx, sessionCtx } = createRemoteContexts(remotePath);
+      ctx.MediaPaths = [remotePath];
+      sessionCtx.MediaPaths = [remotePath];
+      childProcessMocks.spawn.mockImplementation((_command, argsUnknown) => {
+        const args = argsUnknown as string[];
+        const localPath = args[args.length - 1];
+        const child = new EventEmitter() as EventEmitter & {
+          stderr: EventEmitter & { setEncoding: (_encoding: string) => void };
+        };
+        child.stderr = Object.assign(new EventEmitter(), {
+          setEncoding: () => undefined,
+        });
+        queueMicrotask(() => {
+          void fs.writeFile(localPath, "staged-image-bytes").then(() => {
+            child.emit("exit", 0);
+          });
+        });
+        return child;
+      });
+
+      const result = await stageSandboxMedia({
+        ctx,
+        sessionCtx,
+        cfg,
+        sessionKey,
+        workspaceDir,
+        remoteMediaMode: "cache",
+      });
+
+      const stagedPath = join(
+        CONFIG_DIR,
+        "media",
+        "remote-cache",
+        slugifySessionKey(sessionKey),
+        basename(remotePath),
+      );
+      expect(result.staged.get(remotePath)).toBe(stagedPath);
+      expect(ctx.MediaPath).toBe(stagedPath);
+      expect(ctx.MediaPaths).toEqual([stagedPath]);
+      await expectPathMissing(join(sandboxWorkspace, "media", "inbound", basename(remotePath)));
+      expect(await fs.readFile(stagedPath, "utf8")).toBe("staged-image-bytes");
+      await fs.rm(join(CONFIG_DIR, "media", "remote-cache", slugifySessionKey(sessionKey)), {
+        recursive: true,
+        force: true,
+      });
+    });
+  });
 });

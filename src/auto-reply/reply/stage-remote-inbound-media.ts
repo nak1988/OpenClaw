@@ -21,6 +21,7 @@ export async function stageRemoteInboundMediaIfNeeded(params: {
   cfg: OpenClawConfig;
   sessionKey?: string;
   workspaceDir: string;
+  remoteMediaMode?: "sandbox-or-cache" | "cache";
 }): Promise<boolean> {
   if (
     !params.sessionKey ||
@@ -38,6 +39,7 @@ export async function stageRemoteInboundMediaIfNeeded(params: {
     cfg: params.cfg,
     sessionKey: params.sessionKey,
     workspaceDir: params.workspaceDir,
+    remoteMediaMode: params.remoteMediaMode,
   });
   if (result.staged.size === 0) {
     return false;

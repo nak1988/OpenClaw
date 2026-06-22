@@ -1552,26 +1552,26 @@ export async function dispatchReplyFromConfig(
     ensureRuntimePluginsLoaded({ config: cfg, workspaceDir });
   });
   const hookRunner = getGlobalHookRunner();
-  // Stage remote inbound media before the hook context and plugin-bound inbound
-  // claim metadata are derived below, so the claim (and the Codex localImage it
-  // becomes) carries the local cache path instead of the unreachable remote host
-  // path. Must run before deriveInboundMessageHookContext; MediaStaged keeps the
-  // later get-reply staging from restaging the same attachment.
-  await traceReplyPhase("reply.stage_remote_media_for_dispatch", () =>
-    stageRemoteInboundMediaIfNeeded({
-      ctx,
-      cfg,
-      sessionKey: acpDispatchSessionKey,
-      workspaceDir,
-    }),
-  );
-
   // Extract message context for hooks (plugin and internal)
   const timestamp =
     typeof ctx.Timestamp === "number" && Number.isFinite(ctx.Timestamp) ? ctx.Timestamp : undefined;
   const messageIdForHook =
     ctx.MessageSidFull ?? ctx.MessageSid ?? ctx.MessageSidFirst ?? ctx.MessageSidLast;
-  const hookContext = deriveInboundMessageHookContext(ctx, { messageId: messageIdForHook });
+  const hookCtx = { ...ctx };
+  // Plugin hooks may run in a different Codex cwd from the core dispatch
+  // workspace, so hook media metadata needs an absolute shared path.
+  // Keep the original ctx unstaged so normal fallback replies can still
+  // sandbox-stage remote attachments for the agent workspace.
+  await traceReplyPhase("reply.stage_remote_media_for_dispatch", () =>
+    stageRemoteInboundMediaIfNeeded({
+      ctx: hookCtx,
+      cfg,
+      sessionKey: acpDispatchSessionKey,
+      workspaceDir,
+      remoteMediaMode: "cache",
+    }),
+  );
+  const hookContext = deriveInboundMessageHookContext(hookCtx, { messageId: messageIdForHook });
   const { isGroup, groupId } = hookContext;
   const inboundClaimContext = toPluginInboundClaimContext(hookContext);
   const inboundClaimEvent = toPluginInboundClaimEvent(hookContext, {
