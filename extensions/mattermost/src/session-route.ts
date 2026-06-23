@@ -7,6 +7,7 @@ import {
   type ChannelOutboundSessionRouteParams,
 } from "openclaw/plugin-sdk/core";
 import { normalizeLowercaseStringOrEmpty } from "openclaw/plugin-sdk/string-coerce-runtime";
+import { mattermostChannelKindCache } from "./mattermost/monitor-gating.js";
 
 export function resolveMattermostOutboundSessionRoute(params: ChannelOutboundSessionRouteParams) {
   let trimmed = stripChannelTargetPrefix(params.target, "mattermost");
@@ -27,18 +28,33 @@ export function resolveMattermostOutboundSessionRoute(params: ChannelOutboundSes
   if (!rawId) {
     return null;
   }
+  // Only trust the monitor-populated cache for authoritative channel type.
+  // A cold cache (undefined) preserves the existing "channel" default,
+  // preventing uncached public channel: targets from being misclassified
+  // as group. When the monitor has resolved the channel type, the cache
+  // entry carries the authoritative Mattermost channel kind (D→direct,
+  // G/P→group, O→channel).
+  const cachedKind = mattermostChannelKindCache.get(rawId, params.accountId ?? undefined);
+  const chatType = isUser ? "direct" : cachedKind === "group" ? "group" : "channel";
+  // Align peer kind, from, and to with the resolved chatType so that
+  // private-channel group routes share the same session-key namespace.
+  const peerKind = isUser ? "direct" : cachedKind === "group" ? "group" : "channel";
   const baseRoute = buildChannelOutboundSessionRoute({
     cfg: params.cfg,
     agentId: params.agentId,
     channel: "mattermost",
     accountId: params.accountId,
     peer: {
-      kind: isUser ? "direct" : "channel",
+      kind: peerKind,
       id: rawId,
     },
-    chatType: isUser ? "direct" : "channel",
-    from: isUser ? `mattermost:${rawId}` : `mattermost:channel:${rawId}`,
-    to: isUser ? `user:${rawId}` : `channel:${rawId}`,
+    chatType,
+    from: isUser
+      ? `mattermost:${rawId}`
+      : peerKind === "group"
+        ? `mattermost:group:${rawId}`
+        : `mattermost:channel:${rawId}`,
+    to: isUser ? `user:${rawId}` : peerKind === "group" ? `group:${rawId}` : `channel:${rawId}`,
   });
   return buildThreadAwareOutboundSessionRoute({
     route: baseRoute,

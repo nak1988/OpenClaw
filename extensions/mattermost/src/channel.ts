@@ -41,6 +41,9 @@ import {
   type ChannelPlugin,
 } from "./channel-api.js";
 import {
+  mattermostChannelKindCache,
+} from "./mattermost/monitor-gating.js";
+import {
   describeMattermostAccount,
   isMattermostConfigured,
   mattermostConfigAdapter,
@@ -798,6 +801,26 @@ export const mattermostPlugin: ChannelPlugin<ResolvedMattermostAccount> = create
       targetPrefixes: ["mattermost"],
       defaultMarkdownTableMode: "off",
       normalizeTarget: normalizeMattermostMessagingTarget,
+      inferTargetChatType: ({ to }) => {
+        const trimmed = to.trim();
+        if (/^user:/i.test(trimmed)) {
+          return "direct";
+        }
+        if (/^group:/i.test(trimmed)) {
+          return "group";
+        }
+        // For channel: targets, consult the monitor-populated cache.
+        // Private channels (type P) are authoritatively typed as group,
+        // but addressed as channel:<id> — the cache resolves the real type.
+        const channelMatch = /^channel:(.+?)$/i.exec(trimmed);
+        if (channelMatch) {
+          const cachedKind = mattermostChannelKindCache.get(channelMatch[1]);
+          if (cachedKind) {
+            return cachedKind;
+          }
+        }
+        return undefined;
+      },
       resolveDeliveryTarget: ({ conversationId, parentConversationId }) => {
         const parent = parentConversationId?.trim();
         const child = conversationId.trim();
