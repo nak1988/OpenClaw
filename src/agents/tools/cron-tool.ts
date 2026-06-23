@@ -465,18 +465,28 @@ function capCronAgentTurnToolsAllow(params: {
     ? params.payload.toolsAllow
     : params.defaultToolsAllow;
   if (!Array.isArray(requestedRaw)) {
+    // No explicit user toolsAllow: stamp the full creator surface as the default
+    // cap and flag it so a CLI-resolved run (which cannot enforce a runtime
+    // toolsAllow) drops it rather than failing to start.
     params.payload.toolsAllow = creatorToolNames;
+    params.payload.toolsAllowIsDefault = true;
     return;
   }
   const requestedToolsAllow = normalizeCronToolsAllow(
     requestedRaw.filter((entry): entry is string => typeof entry === "string"),
   );
   if (requestedToolsAllow.length === 0) {
+    // Explicit empty allow-list is a real restriction (no tools): keep it
+    // fail-closed, never flagged as a droppable default.
     params.payload.toolsAllow = [];
+    delete params.payload.toolsAllowIsDefault;
     return;
   }
   if (requestedToolsAllow.includes("*")) {
+    // Wildcard requests the creator's full surface with no narrowing — a
+    // non-restrictive default, droppable on a non-enforcing CLI backend.
     params.payload.toolsAllow = creatorToolNames;
+    params.payload.toolsAllowIsDefault = true;
     return;
   }
   const pluginGroups = buildPluginToolGroups({
@@ -487,9 +497,13 @@ function capCronAgentTurnToolsAllow(params: {
     { allow: requestedToolsAllow },
     pluginGroups,
   );
+  // Explicit narrowing restriction: keep it fail-closed (no default flag) so a
+  // CLI backend that cannot enforce it surfaces the error instead of silently
+  // widening the requested tool surface.
   params.payload.toolsAllow = creatorToolNames.filter((toolName) =>
     isToolAllowedByPolicyName(toolName, requestedPolicy),
   );
+  delete params.payload.toolsAllowIsDefault;
 }
 
 function capCronAgentTurnJobToolsAllow(
