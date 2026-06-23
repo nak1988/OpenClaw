@@ -24,6 +24,9 @@ export function resolveCronFallbacksOverride(params: {
   if (payloadFallbacks !== undefined) {
     return payloadFallbacks;
   }
+  if (hasCronPayloadModelOverride) {
+    return [];
+  }
   if (params.useSubagentFallbacks === true && !hasCronPayloadModelOverride) {
     // A payload model override owns its full candidate chain; otherwise the
     // selected subagent can contribute its configured fallback policy.

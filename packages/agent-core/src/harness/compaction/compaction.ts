@@ -759,6 +759,29 @@ export async function compact(
 
   let summary: string;
 
+  // Guard: skip summarization when there is no real user-visible conversation
+  // to summarize. Compacting on a transcript that only contains metadata
+  // (session creation, model changes, etc.) produces meaningless summaries
+  // and can waste model calls or trigger downstream fence checks.
+  const hasRealConversation = messagesToSummarize.some((msg) => {
+    const role = (msg as { role?: string }).role;
+    return (
+      role === "user" ||
+      role === "assistant" ||
+      role === "custom" ||
+      role === "bashExecution" ||
+      role === "branchSummary"
+    );
+  });
+  if (!hasRealConversation && !isSplitTurn) {
+    return ok({
+      summary: previousSummary ?? "No prior history.",
+      firstKeptEntryId,
+      tokensBefore,
+      details: { readFiles: [], modifiedFiles: [] } as CompactionDetails,
+    });
+  }
+
   if (isSplitTurn && turnPrefixMessages.length > 0) {
     const [historyResult, turnPrefixResult] = await Promise.all([
       messagesToSummarize.length > 0
