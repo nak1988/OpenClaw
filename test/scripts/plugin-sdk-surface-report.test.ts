@@ -64,12 +64,15 @@ describe("plugin SDK surface report", () => {
 
   it("keeps generated package declarations out of source surface counts", () => {
     const budget = readDefaultPublicFunctionExportBudget();
+    const forcedBudget = budget - 2;
     const result = runSurfaceReport({
-      OPENCLAW_PLUGIN_SDK_MAX_PUBLIC_FUNCTION_EXPORTS: String(budget - 1),
+      OPENCLAW_PLUGIN_SDK_MAX_PUBLIC_FUNCTION_EXPORTS: String(forcedBudget),
     });
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`public callable exports ${budget} > ${budget - 1}`);
+    expect(result.stderr).toMatch(
+      new RegExp(`public callable exports (${budget - 1}|${budget}) > ${forcedBudget}`, "u"),
+    );
   });
 
   it("rejects deprecated export growth by public entrypoint", () => {

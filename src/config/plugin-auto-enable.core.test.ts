@@ -39,6 +39,9 @@ vi.mock("../channels/plugins/configured-state.js", async (importOriginal) => {
           Boolean(params.env?.[key]?.trim()),
         );
       }
+      if (params.channelId === "test-channel") {
+        return Boolean(params.env?.TEST_CHANNEL_TOKEN?.trim());
+      }
       return actual.hasBundledChannelConfiguredState(params);
     },
   };
@@ -69,6 +72,7 @@ const emptyDiscovery: PluginDiscoveryResult = { candidates: [], diagnostics: [] 
 function makeBundledChannelCandidate(params: {
   pluginId: string;
   channelId: string;
+  configuredState?: { env: { anyOf: string[] } };
 }): PluginCandidate {
   return {
     idHint: params.pluginId,
@@ -77,7 +81,10 @@ function makeBundledChannelCandidate(params: {
     origin: "bundled",
     packageManifest: {
       plugin: { id: params.pluginId },
-      channel: { id: params.channelId },
+      channel: {
+        id: params.channelId,
+        ...(params.configuredState ? { configuredState: params.configuredState } : {}),
+      },
     },
   };
 }
