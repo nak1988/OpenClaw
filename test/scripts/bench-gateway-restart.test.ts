@@ -694,6 +694,7 @@ node    1234 user   12u  IPv4    0t0      TCP localhost:1234
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-restart-bench-test-"));
     try {
       const env = { OPENCLAW_STATE_DIR: path.join(root, "state") };
+      fs.mkdirSync(env.OPENCLAW_STATE_DIR, { recursive: true });
 
       expect(testing.writeRestartIntent(env, 12345, "gateway-restart-bench")).toBe(true);
       const row = readRestartIntentRow(env);
@@ -705,7 +706,7 @@ node    1234 user   12u  IPv4    0t0      TCP localhost:1234
         reason: "gateway-restart-bench",
       });
     } finally {
-      closeOpenClawStateDatabaseForTest();
+      closeOpenClawStateDatabaseForTest({ env: { OPENCLAW_STATE_DIR: path.join(root, "state") } });
       fs.rmSync(root, { force: true, recursive: true });
     }
   });

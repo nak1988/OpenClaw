@@ -54,6 +54,10 @@ trim() {
   printf '%s' "$value"
 }
 
+lowercase() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
 write_output() {
   local key="$1"
   local value="$2"
@@ -88,7 +92,11 @@ resolve_unique_remote_ref() {
       return 3
     fi
     rm -f "$stderr_file"
-    mapfile -t matches < <(printf '%s\n' "$raw" | awk 'NF {print $1}' | awk '!seen[$0]++')
+    matches=()
+    while IFS= read -r match; do
+      [[ -n "$match" ]] || continue
+      matches+=("$match")
+    done < <(printf '%s\n' "$raw" | awk 'NF {print $1}' | awk '!seen[$0]++')
     if [[ "${#matches[@]}" -eq 0 ]]; then
       continue
     fi
@@ -101,19 +109,30 @@ resolve_unique_remote_ref() {
   return 1
 }
 
+READ_REMOTE_MATCHES=()
+
+copy_remote_matches() {
+  local target="$1"
+  eval "$target=()"
+  if [[ "${#READ_REMOTE_MATCHES[@]}" -gt 0 ]]; then
+    eval "$target=(\"\${READ_REMOTE_MATCHES[@]}\")"
+  fi
+}
+
 read_remote_matches() {
-  local -n output_array="$1"
-  shift
   local output=""
   local status=0
-  output_array=()
+  READ_REMOTE_MATCHES=()
   set +e
   output="$(resolve_unique_remote_ref "$@")"
   status="$?"
   set -e
   case "$status" in
     0)
-      mapfile -t output_array <<< "$output"
+      while IFS= read -r match; do
+        [[ -n "$match" ]] || continue
+        READ_REMOTE_MATCHES+=("$match")
+      done <<< "$output"
       ;;
     1)
       ;;
@@ -139,11 +158,13 @@ if [[ -n "$EXPECTED_SHA" ]] && [[ ! "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; the
 fi
 
 if [[ "$REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
-  if [[ -n "$EXPECTED_SHA" ]] && [[ "${REF,,}" != "${EXPECTED_SHA,,}" ]]; then
+  ref_lower="$(lowercase "$REF")"
+  expected_sha_lower="$(lowercase "$EXPECTED_SHA")"
+  if [[ -n "$EXPECTED_SHA" ]] && [[ "$ref_lower" != "$expected_sha_lower" ]]; then
     echo "Ref SHA ${REF} does not match expected SHA ${EXPECTED_SHA}." >&2
     exit 1
   fi
-  write_output sha "${REF,,}"
+  write_output sha "$ref_lower"
   write_output ref_kind sha
   write_output fast false
   write_output fallback true
@@ -152,14 +173,19 @@ fi
 
 declare -a matches=()
 if [[ "$REF" == refs/heads/* ]]; then
-  read_remote_matches matches "$REF"
+  read_remote_matches "$REF"
+  copy_remote_matches matches
 elif [[ "$REF" == refs/tags/* ]]; then
-  read_remote_matches matches "${REF}^{}" "$REF"
+  read_remote_matches "${REF}^{}" "$REF"
+  copy_remote_matches matches
 elif [[ "$REF" == refs/* ]]; then
-  read_remote_matches matches "$REF"
+  read_remote_matches "$REF"
+  copy_remote_matches matches
 else
-  read_remote_matches branch_matches "refs/heads/${REF}"
-  read_remote_matches tag_matches "refs/tags/${REF}^{}" "refs/tags/${REF}"
+  read_remote_matches "refs/heads/${REF}"
+  copy_remote_matches branch_matches
+  read_remote_matches "refs/tags/${REF}^{}" "refs/tags/${REF}"
+  copy_remote_matches tag_matches
   match_count=$(( ${#branch_matches[@]} + ${#tag_matches[@]} ))
   if [[ "$match_count" -eq 1 ]]; then
     if [[ "${#branch_matches[@]}" -eq 1 ]]; then
@@ -176,8 +202,9 @@ else
 fi
 
 if [[ "${#matches[@]}" -eq 1 ]]; then
-  resolved="${matches[0],,}"
-  if [[ -n "$EXPECTED_SHA" ]] && [[ "$resolved" != "${EXPECTED_SHA,,}" ]]; then
+  resolved="$(lowercase "${matches[0]}")"
+  expected_sha_lower="$(lowercase "$EXPECTED_SHA")"
+  if [[ -n "$EXPECTED_SHA" ]] && [[ "$resolved" != "$expected_sha_lower" ]]; then
     echo "Ref ${REF} resolved to ${resolved}, expected ${EXPECTED_SHA}." >&2
     exit 1
   fi
