@@ -1,4 +1,5 @@
 // Memory Host SDK module implements memory schema behavior.
+import fs from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { formatErrorMessage } from "./error-utils.js";
 
@@ -21,15 +22,48 @@ const LEGACY_MEMORY_INDEX_TRIGGERS = [
   "memory_chunks_revision_after_delete",
 ] as const;
 
+const LEGACY_MEMORY_SIDECAR_SCHEMA = "legacy_memory_sidecar";
+const LEGACY_MEMORY_VECTOR_TABLE = "chunks_vec";
+const MEMORY_INDEX_META_KEY = "memory_index_meta_v1";
 const MEMORY_INDEX_SOURCE_COLUMNS = ["path", "source", "hash", "mtime", "size"] as const;
+
+export type LegacyMemorySidecarImportResult = {
+  imported: boolean;
+  reason?: "missing-sidecar" | "canonical-not-empty" | "legacy-schema-missing";
+  sources: number;
+  chunks: number;
+  cacheEntries: number;
+  vectorEntries: number;
+};
+
+function tableExists(db: DatabaseSync, schema: string, tableName: string): boolean {
+  return Boolean(db.prepare(`SELECT 1 FROM ${schema}.sqlite_master WHERE name = ?`).get(tableName));
+}
+
+function tableColumns(db: DatabaseSync, tableName: string, schema = "main"): Set<string> {
+  const rows = db.prepare(`PRAGMA ${schema}.table_info(${tableName})`).all() as Array<{
+    name?: unknown;
+  }>;
+  return new Set(rows.flatMap((row) => (typeof row.name === "string" ? [row.name] : [])));
+}
+
+function tableHasColumns(
+  db: DatabaseSync,
+  tableName: string,
+  expected: readonly string[],
+  schema = "main",
+): boolean {
+  const columns = tableColumns(db, tableName, schema);
+  return expected.every((column) => columns.has(column));
+}
 
 function tableHasExactColumns(
   db: DatabaseSync,
   tableName: string,
   expected: readonly string[],
+  schema = "main",
 ): boolean {
-  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name?: unknown }>;
-  const columns = new Set(rows.flatMap((row) => (typeof row.name === "string" ? [row.name] : [])));
+  const columns = tableColumns(db, tableName, schema);
   return columns.size === expected.length && expected.every((column) => columns.has(column));
 }
 
@@ -107,139 +141,276 @@ function migrateCanonicalMemoryIndexSourcesPrimaryKey(db: DatabaseSync): void {
   }
 }
 
+function hasLegacyMemoryIndexTables(db: DatabaseSync, schema = "main"): boolean {
+  return (
+    tableHasExactColumns(db, "meta", ["key", "value"], schema) &&
+    tableHasExactColumns(db, "files", ["path", "source", "hash", "mtime", "size"], schema) &&
+    tableHasExactColumns(
+      db,
+      "chunks",
+      [
+        "id",
+        "path",
+        "source",
+        "start_line",
+        "end_line",
+        "hash",
+        "model",
+        "text",
+        "embedding",
+        "updated_at",
+      ],
+      schema,
+    )
+  );
+}
+
+function hasLegacyEmbeddingCacheTable(db: DatabaseSync, schema = "main"): boolean {
+  return tableHasExactColumns(
+    db,
+    "embedding_cache",
+    ["provider", "model", "provider_key", "hash", "embedding", "dims", "updated_at"],
+    schema,
+  );
+}
+
+function hasLegacyVectorTable(db: DatabaseSync, schema = "main"): boolean {
+  return tableHasColumns(db, LEGACY_MEMORY_VECTOR_TABLE, ["id", "embedding"], schema);
+}
+
+function readLegacyVectorDimensions(db: DatabaseSync, schema: string): number | undefined {
+  const meta = db
+    .prepare(`SELECT value FROM ${schema}.meta WHERE key = ?`)
+    .get(MEMORY_INDEX_META_KEY) as { value?: unknown } | undefined;
+  if (typeof meta?.value === "string") {
+    try {
+      const parsed = JSON.parse(meta.value) as { vectorDims?: unknown };
+      if (Number.isSafeInteger(parsed.vectorDims) && Number(parsed.vectorDims) > 0) {
+        return Number(parsed.vectorDims);
+      }
+    } catch {}
+  }
+  const row = db
+    .prepare(
+      `SELECT length(embedding) AS bytes FROM ${schema}.${LEGACY_MEMORY_VECTOR_TABLE} WHERE embedding IS NOT NULL LIMIT 1`,
+    )
+    .get() as { bytes?: unknown } | undefined;
+  const bytes = Number(row?.bytes ?? 0);
+  if (Number.isSafeInteger(bytes) && bytes > 0 && bytes % Float32Array.BYTES_PER_ELEMENT === 0) {
+    return bytes / Float32Array.BYTES_PER_ELEMENT;
+  }
+  return undefined;
+}
+
+function ensureCanonicalVectorTableForLegacyRows(db: DatabaseSync, schema: string): void {
+  if (
+    !hasLegacyVectorTable(db, schema) ||
+    tableRowCount(db, schema, LEGACY_MEMORY_VECTOR_TABLE) === 0
+  ) {
+    return;
+  }
+  if (tableExists(db, "main", MEMORY_INDEX_VECTOR_TABLE)) {
+    return;
+  }
+  const dimensions = readLegacyVectorDimensions(db, schema);
+  if (!Number.isSafeInteger(dimensions) || Number(dimensions) <= 0) {
+    throw new Error("legacy memory chunks_vec rows require vector dimensions before import");
+  }
+  db.exec(
+    `CREATE VIRTUAL TABLE IF NOT EXISTS main.${MEMORY_INDEX_VECTOR_TABLE} USING vec0(
+` +
+      `  id TEXT PRIMARY KEY,
+` +
+      `  embedding FLOAT[${Number(dimensions)}]
+` +
+      `)`,
+  );
+}
+
+function copyLegacyMemoryVectorRows(db: DatabaseSync, schema: string): void {
+  if (!hasLegacyVectorTable(db, schema)) {
+    return;
+  }
+  ensureCanonicalVectorTableForLegacyRows(db, schema);
+  if (!tableExists(db, "main", MEMORY_INDEX_VECTOR_TABLE)) {
+    return;
+  }
+  db.exec(`
+    INSERT OR IGNORE INTO main.${MEMORY_INDEX_VECTOR_TABLE} (id, embedding)
+    SELECT legacy.id, legacy.embedding
+    FROM ${schema}.${LEGACY_MEMORY_VECTOR_TABLE} AS legacy
+    JOIN main.${MEMORY_INDEX_CHUNKS_TABLE} AS chunk ON chunk.id = legacy.id;
+  `);
+  assertLegacyRowsCopied(
+    db,
+    `SELECT COUNT(*) AS missing
+     FROM ${schema}.${LEGACY_MEMORY_VECTOR_TABLE} AS legacy
+     JOIN main.${MEMORY_INDEX_CHUNKS_TABLE} AS chunk ON chunk.id = legacy.id
+     WHERE NOT EXISTS (
+       SELECT 1 FROM main.${MEMORY_INDEX_VECTOR_TABLE} AS canonical
+       WHERE canonical.id = legacy.id
+     )`,
+    LEGACY_MEMORY_VECTOR_TABLE,
+  );
+}
+
+function copyLegacyMemoryIndexRows(
+  db: DatabaseSync,
+  schema: string,
+  preservedEmbeddingCacheTable?: string,
+  options: { copyVectorRows?: boolean } = {},
+): void {
+  db.exec(`
+    INSERT OR IGNORE INTO main.${MEMORY_INDEX_META_TABLE} (key, value)
+    SELECT key, value FROM ${schema}.meta;
+
+    INSERT OR IGNORE INTO main.${MEMORY_INDEX_SOURCES_TABLE} (path, source, hash, mtime, size)
+    SELECT path, source, hash, mtime, size FROM ${schema}.files;
+
+    INSERT OR IGNORE INTO main.${MEMORY_INDEX_CHUNKS_TABLE} (
+      id, path, source, start_line, end_line, hash, model, text, embedding, updated_at
+    )
+    SELECT id, path, source, start_line, end_line, hash, model, text, embedding, updated_at
+    FROM ${schema}.chunks;
+  `);
+  assertLegacyRowsCopied(
+    db,
+    `SELECT COUNT(*) AS missing
+     FROM ${schema}.meta AS legacy
+     WHERE NOT EXISTS (
+       SELECT 1 FROM main.${MEMORY_INDEX_META_TABLE} AS canonical
+       WHERE canonical.key = legacy.key AND canonical.value IS legacy.value
+     )`,
+    "meta",
+  );
+  assertLegacyRowsCopied(
+    db,
+    `SELECT COUNT(*) AS missing
+     FROM ${schema}.files AS legacy
+     WHERE NOT EXISTS (
+       SELECT 1 FROM main.${MEMORY_INDEX_SOURCES_TABLE} AS canonical
+       WHERE canonical.path = legacy.path
+         AND canonical.source IS legacy.source
+         AND canonical.hash IS legacy.hash
+         AND canonical.mtime IS legacy.mtime
+         AND canonical.size IS legacy.size
+     )`,
+    "files",
+  );
+  assertLegacyRowsCopied(
+    db,
+    `SELECT COUNT(*) AS missing
+     FROM ${schema}.chunks AS legacy
+     WHERE NOT EXISTS (
+       SELECT 1 FROM main.${MEMORY_INDEX_CHUNKS_TABLE} AS canonical
+       WHERE canonical.id = legacy.id
+         AND canonical.path IS legacy.path
+         AND canonical.source IS legacy.source
+         AND canonical.start_line IS legacy.start_line
+         AND canonical.end_line IS legacy.end_line
+         AND canonical.hash IS legacy.hash
+         AND canonical.model IS legacy.model
+         AND canonical.text IS legacy.text
+         AND canonical.embedding IS legacy.embedding
+         AND canonical.updated_at IS legacy.updated_at
+     )`,
+    "chunks",
+  );
+  if (options.copyVectorRows) {
+    copyLegacyMemoryVectorRows(db, schema);
+  }
+  if (
+    preservedEmbeddingCacheTable !== "embedding_cache" &&
+    hasLegacyEmbeddingCacheTable(db, schema)
+  ) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS main.${MEMORY_EMBEDDING_CACHE_TABLE} (
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        provider_key TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        embedding TEXT NOT NULL,
+        dims INTEGER,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, model, provider_key, hash)
+      );
+      INSERT OR IGNORE INTO main.${MEMORY_EMBEDDING_CACHE_TABLE} (
+        provider, model, provider_key, hash, embedding, dims, updated_at
+      )
+      SELECT provider, model, provider_key, hash, embedding, dims, updated_at
+      FROM ${schema}.embedding_cache;
+    `);
+    assertLegacyRowsCopied(
+      db,
+      `SELECT COUNT(*) AS missing
+       FROM ${schema}.embedding_cache AS legacy
+       WHERE NOT EXISTS (
+         SELECT 1 FROM main.${MEMORY_EMBEDDING_CACHE_TABLE} AS canonical
+         WHERE canonical.provider = legacy.provider
+           AND canonical.model = legacy.model
+           AND canonical.provider_key = legacy.provider_key
+           AND canonical.hash = legacy.hash
+           AND canonical.embedding IS legacy.embedding
+           AND canonical.dims IS legacy.dims
+           AND canonical.updated_at IS legacy.updated_at
+       )`,
+      "embedding_cache",
+    );
+  }
+}
+
+function canonicalMemoryIndexHasRows(db: DatabaseSync): boolean {
+  const row = db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM main.${MEMORY_INDEX_META_TABLE}) +
+         (SELECT COUNT(*) FROM main.${MEMORY_INDEX_SOURCES_TABLE}) +
+         (SELECT COUNT(*) FROM main.${MEMORY_INDEX_CHUNKS_TABLE}) AS count`,
+    )
+    .get() as { count?: unknown } | undefined;
+  return Number(row?.count ?? 0) > 0;
+}
+
+function tableRowCount(db: DatabaseSync, schema: string, tableName: string): number {
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM ${schema}.${tableName}`).get() as
+    | { count?: unknown }
+    | undefined;
+  return Number(row?.count ?? 0);
+}
+
+function readLegacySidecarCounts(
+  db: DatabaseSync,
+  schema: string,
+): Pick<LegacyMemorySidecarImportResult, "sources" | "chunks" | "cacheEntries" | "vectorEntries"> {
+  return {
+    sources: tableRowCount(db, schema, "files"),
+    chunks: tableRowCount(db, schema, "chunks"),
+    cacheEntries: hasLegacyEmbeddingCacheTable(db, schema)
+      ? tableRowCount(db, schema, "embedding_cache")
+      : 0,
+    vectorEntries: hasLegacyVectorTable(db, schema)
+      ? tableRowCount(db, schema, LEGACY_MEMORY_VECTOR_TABLE)
+      : 0,
+  };
+}
+
 function migrateLegacyMemoryIndexTables(
   db: DatabaseSync,
   preservedEmbeddingCacheTable?: string,
 ): void {
-  const hasLegacyCoreTables =
-    tableHasExactColumns(db, "meta", ["key", "value"]) &&
-    tableHasExactColumns(db, "files", ["path", "source", "hash", "mtime", "size"]) &&
-    tableHasExactColumns(db, "chunks", [
-      "id",
-      "path",
-      "source",
-      "start_line",
-      "end_line",
-      "hash",
-      "model",
-      "text",
-      "embedding",
-      "updated_at",
-    ]);
-  if (!hasLegacyCoreTables) {
+  if (!hasLegacyMemoryIndexTables(db)) {
     return;
   }
 
   db.exec("SAVEPOINT migrate_legacy_memory_index_tables");
   try {
-    db.exec(`
-      INSERT OR IGNORE INTO ${MEMORY_INDEX_META_TABLE} (key, value)
-      SELECT key, value FROM meta;
-
-      INSERT OR IGNORE INTO ${MEMORY_INDEX_SOURCES_TABLE} (path, source, hash, mtime, size)
-      SELECT path, source, hash, mtime, size FROM files;
-
-      INSERT OR IGNORE INTO ${MEMORY_INDEX_CHUNKS_TABLE} (
-        id, path, source, start_line, end_line, hash, model, text, embedding, updated_at
-      )
-      SELECT id, path, source, start_line, end_line, hash, model, text, embedding, updated_at
-      FROM chunks;
-    `);
-    assertLegacyRowsCopied(
-      db,
-      `SELECT COUNT(*) AS missing
-       FROM meta AS legacy
-       WHERE NOT EXISTS (
-         SELECT 1 FROM ${MEMORY_INDEX_META_TABLE} AS canonical
-         WHERE canonical.key = legacy.key AND canonical.value IS legacy.value
-       )`,
-      "meta",
-    );
-    assertLegacyRowsCopied(
-      db,
-      `SELECT COUNT(*) AS missing
-       FROM files AS legacy
-       WHERE NOT EXISTS (
-         SELECT 1 FROM ${MEMORY_INDEX_SOURCES_TABLE} AS canonical
-         WHERE canonical.path = legacy.path
-           AND canonical.source IS legacy.source
-           AND canonical.hash IS legacy.hash
-           AND canonical.mtime IS legacy.mtime
-           AND canonical.size IS legacy.size
-       )`,
-      "files",
-    );
-    assertLegacyRowsCopied(
-      db,
-      `SELECT COUNT(*) AS missing
-       FROM chunks AS legacy
-       WHERE NOT EXISTS (
-         SELECT 1 FROM ${MEMORY_INDEX_CHUNKS_TABLE} AS canonical
-         WHERE canonical.id = legacy.id
-           AND canonical.path IS legacy.path
-           AND canonical.source IS legacy.source
-           AND canonical.start_line IS legacy.start_line
-           AND canonical.end_line IS legacy.end_line
-           AND canonical.hash IS legacy.hash
-           AND canonical.model IS legacy.model
-           AND canonical.text IS legacy.text
-           AND canonical.embedding IS legacy.embedding
-           AND canonical.updated_at IS legacy.updated_at
-       )`,
-      "chunks",
-    );
-    if (
-      preservedEmbeddingCacheTable !== "embedding_cache" &&
-      tableHasExactColumns(db, "embedding_cache", [
-        "provider",
-        "model",
-        "provider_key",
-        "hash",
-        "embedding",
-        "dims",
-        "updated_at",
-      ])
-    ) {
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS ${MEMORY_EMBEDDING_CACHE_TABLE} (
-          provider TEXT NOT NULL,
-          model TEXT NOT NULL,
-          provider_key TEXT NOT NULL,
-          hash TEXT NOT NULL,
-          embedding TEXT NOT NULL,
-          dims INTEGER,
-          updated_at INTEGER NOT NULL,
-          PRIMARY KEY (provider, model, provider_key, hash)
-        );
-        INSERT OR IGNORE INTO ${MEMORY_EMBEDDING_CACHE_TABLE} (
-          provider, model, provider_key, hash, embedding, dims, updated_at
-        )
-        SELECT provider, model, provider_key, hash, embedding, dims, updated_at
-        FROM embedding_cache;
-      `);
-      assertLegacyRowsCopied(
-        db,
-        `SELECT COUNT(*) AS missing
-         FROM embedding_cache AS legacy
-         WHERE NOT EXISTS (
-           SELECT 1 FROM ${MEMORY_EMBEDDING_CACHE_TABLE} AS canonical
-           WHERE canonical.provider = legacy.provider
-             AND canonical.model = legacy.model
-             AND canonical.provider_key = legacy.provider_key
-             AND canonical.hash = legacy.hash
-             AND canonical.embedding IS legacy.embedding
-             AND canonical.dims IS legacy.dims
-             AND canonical.updated_at IS legacy.updated_at
-         )`,
-        "embedding_cache",
-      );
+    copyLegacyMemoryIndexRows(db, "main", preservedEmbeddingCacheTable);
+    if (preservedEmbeddingCacheTable !== "embedding_cache" && hasLegacyEmbeddingCacheTable(db)) {
       db.exec("DROP TABLE embedding_cache");
     }
     for (const trigger of LEGACY_MEMORY_INDEX_TRIGGERS) {
       db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
     }
-    // FTS/vector tables are derived from canonical chunk rows. FTS can be
-    // removed here; sqlite-vec cleanup waits until that extension is loaded.
     db.exec(`
       DROP TABLE IF EXISTS chunks_fts;
       DROP TABLE chunks;
@@ -251,6 +422,67 @@ function migrateLegacyMemoryIndexTables(
     db.exec("ROLLBACK TO migrate_legacy_memory_index_tables");
     db.exec("RELEASE migrate_legacy_memory_index_tables");
     throw err;
+  }
+}
+
+export function importLegacyMemorySidecarIndex(params: {
+  db: DatabaseSync;
+  legacySidecarDatabasePath: string | undefined;
+  preservedEmbeddingCacheTable?: string;
+}): LegacyMemorySidecarImportResult {
+  if (!params.legacySidecarDatabasePath || !fs.existsSync(params.legacySidecarDatabasePath)) {
+    return {
+      imported: false,
+      reason: "missing-sidecar",
+      sources: 0,
+      chunks: 0,
+      cacheEntries: 0,
+      vectorEntries: 0,
+    };
+  }
+  if (canonicalMemoryIndexHasRows(params.db)) {
+    return {
+      imported: false,
+      reason: "canonical-not-empty",
+      sources: 0,
+      chunks: 0,
+      cacheEntries: 0,
+      vectorEntries: 0,
+    };
+  }
+
+  params.db
+    .prepare(`ATTACH DATABASE ? AS ${LEGACY_MEMORY_SIDECAR_SCHEMA}`)
+    .run(params.legacySidecarDatabasePath);
+  try {
+    if (!hasLegacyMemoryIndexTables(params.db, LEGACY_MEMORY_SIDECAR_SCHEMA)) {
+      return {
+        imported: false,
+        reason: "legacy-schema-missing",
+        sources: 0,
+        chunks: 0,
+        cacheEntries: 0,
+        vectorEntries: 0,
+      };
+    }
+    const counts = readLegacySidecarCounts(params.db, LEGACY_MEMORY_SIDECAR_SCHEMA);
+    params.db.exec("SAVEPOINT import_legacy_sidecar_memory_index");
+    try {
+      copyLegacyMemoryIndexRows(
+        params.db,
+        LEGACY_MEMORY_SIDECAR_SCHEMA,
+        params.preservedEmbeddingCacheTable,
+        { copyVectorRows: true },
+      );
+      params.db.exec("RELEASE import_legacy_sidecar_memory_index");
+      return { imported: true, ...counts };
+    } catch (err) {
+      params.db.exec("ROLLBACK TO import_legacy_sidecar_memory_index");
+      params.db.exec("RELEASE import_legacy_sidecar_memory_index");
+      throw err;
+    }
+  } finally {
+    params.db.exec(`DETACH DATABASE ${LEGACY_MEMORY_SIDECAR_SCHEMA}`);
   }
 }
 
