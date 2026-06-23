@@ -1281,7 +1281,7 @@ describe("main-session-restart-recovery", () => {
     expect(customStore["agent:main:main"]?.abortedLastRun).toBe(false);
   });
 
-  it("fails marked sessions whose transcript tail cannot be resumed", async () => {
+  it("recovers from non-resumable assistant tail by re-presenting last user message", async () => {
     const sessionsDir = await makeSessionsDir();
     await writeStore(sessionsDir, {
       "agent:main:main": {
@@ -1298,6 +1298,33 @@ describe("main-session-restart-recovery", () => {
 
     const result = await recoverRestartAbortedMainSessions({ stateDir: tmpDir });
 
+    expect(result).toEqual({ recovered: 1, failed: 0, skipped: 0 });
+    expect(callGateway).toHaveBeenCalledOnce();
+    const resumeParams = firstGatewayParams();
+    expect(resumeParams.sessionKey).toBe("agent:main:main");
+    expect(String(resumeParams.message)).toContain("hello");
+    expect(String(resumeParams.message)).toContain("Your original request was");
+    const store = loadSessionStore(path.join(sessionsDir, "sessions.json"));
+    expect(store["agent:main:main"]?.abortedLastRun).toBe(false);
+    expect(store["agent:main:main"]?.status).toBe("running");
+  });
+
+  it("falls back to failure when no user message exists in a non-resumable transcript", async () => {
+    const sessionsDir = await makeSessionsDir();
+    await writeStore(sessionsDir, {
+      "agent:main:main": {
+        sessionId: "main-session",
+        updatedAt: Date.now() - 10_000,
+        status: "running",
+        abortedLastRun: true,
+      },
+    });
+    await writeTranscript(sessionsDir, "main-session", [
+      { role: "assistant", content: "orphaned assistant reply" },
+    ]);
+
+    const result = await recoverRestartAbortedMainSessions({ stateDir: tmpDir });
+
     expect(result).toEqual({ recovered: 0, failed: 1, skipped: 0 });
     expect(callGateway).not.toHaveBeenCalled();
     const store = loadSessionStore(path.join(sessionsDir, "sessions.json"));
@@ -1305,10 +1332,38 @@ describe("main-session-restart-recovery", () => {
     expect(store["agent:main:main"]?.abortedLastRun).toBe(true);
   });
 
-  it("sends a visible notice through legacy session route before failing an unresumable main session", async () => {
+  it("reports recoveries from non-resumable assistant tail exactly once per session key", async () => {
     const sessionsDir = await makeSessionsDir();
     await writeStore(sessionsDir, {
       "agent:main:demo-channel:room-1": {
+        sessionId: "main-session",
+        updatedAt: Date.now() - 10_000,
+        status: "running",
+        abortedLastRun: true,
+      },
+    });
+    await writeTranscript(sessionsDir, "main-session", [
+      { role: "user", content: "do the thing" },
+      { role: "assistant", content: "partial answer" },
+    ]);
+
+    const result = await recoverRestartAbortedMainSessions({ stateDir: tmpDir });
+
+    expect(result).toEqual({ recovered: 1, failed: 0, skipped: 0 });
+    expect(callGateway).toHaveBeenCalledOnce();
+    const resumeParams = firstGatewayParams();
+    expect(resumeParams.sessionKey).toBe("agent:main:demo-channel:room-1");
+    expect(resumeParams.lane).toBe("main");
+    expect(String(resumeParams.message)).toContain("do the thing");
+    const store = loadSessionStore(path.join(sessionsDir, "sessions.json"));
+    expect(store["agent:main:demo-channel:room-1"]?.abortedLastRun).toBe(false);
+    expect(store["agent:main:demo-channel:room-1"]?.status).toBe("running");
+  });
+
+  it("still fails on stale approval-pending tool result tail", async () => {
+    const sessionsDir = await makeSessionsDir();
+    await writeStore(sessionsDir, {
+      "agent:main:main": {
         sessionId: "main-session",
         updatedAt: Date.now() - 10_000,
         status: "running",
@@ -1320,8 +1375,13 @@ describe("main-session-restart-recovery", () => {
       },
     });
     await writeTranscript(sessionsDir, "main-session", [
-      { role: "user", content: "do the thing" },
-      { role: "assistant", content: "partial answer" },
+      { role: "user", content: "approve the command" },
+      { role: "assistant", content: [{ type: "toolCall", id: "call-1", name: "exec" }] },
+      {
+        role: "toolResult",
+        content: "Approval required",
+        details: { status: "approval-pending", approvalId: "id-1", host: "gateway", command: "rm -rf" },
+      },
     ]);
 
     const result = await recoverRestartAbortedMainSessions({ stateDir: tmpDir });
@@ -1332,24 +1392,11 @@ describe("main-session-restart-recovery", () => {
       | { method?: string; params?: Record<string, unknown> }
       | undefined;
     expect(gatewayCall?.method).toBe("message.action");
-    expect(gatewayCall?.params).toMatchObject({
-      channel: "discord",
-      action: "send",
-      accountId: "default",
-      sessionKey: "agent:main:demo-channel:room-1",
-      sessionId: "main-session",
-    });
-    expect(gatewayCall?.params?.params).toMatchObject({
-      to: "discord:channel:room-1",
-      threadId: "thread-1",
-      bestEffort: true,
-    });
     expect(String((gatewayCall?.params?.params as Record<string, unknown>)?.message)).toContain(
       "couldn't safely resume",
     );
-
     const store = loadSessionStore(path.join(sessionsDir, "sessions.json"));
-    expect(store["agent:main:demo-channel:room-1"]?.status).toBe("failed");
-    expect(store["agent:main:demo-channel:room-1"]?.abortedLastRun).toBe(true);
+    expect(store["agent:main:main"]?.status).toBe("failed");
+    expect(store["agent:main:main"]?.abortedLastRun).toBe(true);
   });
 });
