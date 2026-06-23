@@ -269,6 +269,15 @@ function resolveMessageText(content: unknown): { text: string; hasNonTextContent
       continue;
     }
     if (block.type !== "text" && block.type !== "input_text" && block.type !== "output_text") {
+      // Model-internal reasoning blocks do not make a message count as non-text
+      // for heartbeat filtering, since they are not user-visible content.
+      if (
+        block.type === "reasoning" ||
+        block.type === "thinking" ||
+        block.type === "redacted_thinking"
+      ) {
+        continue;
+      }
       hasNonTextContent = true;
       continue;
     }
