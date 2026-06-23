@@ -911,7 +911,17 @@ export function applyJobResult(
             })
           : normalNext !== undefined
             ? Math.max(normalNext, backoffNext)
-            : backoffNext;
+            : (() => {
+                state.deps.log.warn(
+                  {
+                    jobId: job.id,
+                    jobName: job.name,
+                    scheduleKind: job.schedule.kind,
+                  },
+                  "cron: next run unresolved during transient error retry; clearing schedule",
+                );
+                return undefined;
+              })();
       state.deps.log.info(
         {
           jobId: job.id,
