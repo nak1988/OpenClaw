@@ -2847,11 +2847,92 @@ describe("handleFeishuMessage command authorization", () => {
     await dispatchMessage({ cfg, event });
 
     expect(mockGetMerged).toHaveBeenCalledWith({
+      params: { card_msg_content_type: "user_card_content" },
       path: { message_id: "msg-merge-forward" },
     });
     const context = mockCallArg<{ BodyForAgent?: string }>(mockFinalizeInboundContext, 0, 0);
     expect(context.BodyForAgent).toContain(
       "[Merged and Forwarded Messages]\n- alpha\n- [File: report.pdf]",
+    );
+  });
+
+  it("expands a forwarded interactive card to its text in BodyForAgent", async () => {
+    mockShouldComputeCommandAuthorized.mockReturnValue(false);
+    const card = {
+      schema: "2.0",
+      header: { title: { tag: "plain_text", content: "Q2 Sales Report" } },
+      body: {
+        elements: [
+          { tag: "markdown", content: "**Region**: APAC  |  **Total**: 1,240" },
+          {
+            tag: "column_set",
+            columns: [
+              {
+                tag: "column",
+                elements: [{ tag: "div", text: { tag: "lark_md", content: "Q1: 540" } }],
+              },
+              {
+                tag: "column",
+                elements: [{ tag: "div", text: { tag: "plain_text", content: "Q2: 700" } }],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const mockGetMerged = vi.fn().mockResolvedValue({
+      code: 0,
+      data: {
+        items: [
+          {
+            message_id: "container",
+            msg_type: "merge_forward",
+            body: { content: JSON.stringify({ text: "Merged and Forwarded Message" }) },
+          },
+          {
+            message_id: "card",
+            upper_message_id: "container",
+            msg_type: "interactive",
+            body: { content: JSON.stringify(card) },
+            create_time: "1000",
+          },
+        ],
+      },
+    });
+    mockCreateFeishuClient.mockReturnValue({
+      contact: {
+        user: {
+          get: vi.fn().mockResolvedValue({ data: { user: { name: "Sender" } } }),
+        },
+      },
+      im: { message: { get: mockGetMerged } },
+    } as unknown as PluginRuntime);
+
+    const cfg: ClawdbotConfig = {
+      channels: { feishu: { dmPolicy: "open" } },
+    } as ClawdbotConfig;
+
+    await dispatchMessage({
+      cfg,
+      event: {
+        sender: { sender_id: { open_id: "ou-merge-card" } },
+        message: {
+          message_id: "msg-merge-forward-card",
+          chat_id: "oc-dm",
+          chat_type: "p2p",
+          message_type: "merge_forward",
+          content: JSON.stringify({ text: "Merged and Forwarded Message" }),
+        },
+      },
+    });
+
+    expect(mockGetMerged).toHaveBeenCalledWith({
+      params: { card_msg_content_type: "user_card_content" },
+      path: { message_id: "msg-merge-forward-card" },
+    });
+    const context = mockCallArg<{ BodyForAgent?: string }>(mockFinalizeInboundContext, 0, 0);
+    expect(context.BodyForAgent).toContain(
+      "[Merged and Forwarded Messages]\n- Q2 Sales Report\n**Region**: APAC  |  **Total**: 1,240\nQ1: 540\nQ2: 700",
     );
   });
 
@@ -2881,6 +2962,126 @@ describe("handleFeishuMessage command authorization", () => {
     expect(parseMergeForwardContent({ content })).toBe(
       "[Merged and Forwarded Messages]\n- partial\n- valid",
     );
+  });
+
+  it("extracts text from interactive card sub-messages instead of dropping to a placeholder", () => {
+    const card = {
+      schema: "2.0",
+      config: { wide_screen_mode: true },
+      header: { title: { tag: "plain_text", content: "Quarterly Report" } },
+      body: {
+        elements: [
+          { tag: "markdown", content: "Revenue is **up 12%**" },
+          { tag: "hr" },
+          {
+            tag: "column_set",
+            columns: [
+              {
+                tag: "column",
+                elements: [{ tag: "div", text: { tag: "lark_md", content: "Q1: 100" } }],
+              },
+              {
+                tag: "column",
+                elements: [{ tag: "div", text: { tag: "plain_text", content: "Q2: 140" } }],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const content = JSON.stringify([
+      {
+        message_id: "container",
+        msg_type: "merge_forward",
+        body: { content: JSON.stringify({ text: "Merged and Forwarded Message" }) },
+      },
+      {
+        message_id: "card",
+        upper_message_id: "container",
+        msg_type: "interactive",
+        body: { content: JSON.stringify(card) },
+        create_time: "1000",
+      },
+    ]);
+
+    expect(parseMergeForwardContent({ content })).toBe(
+      "[Merged and Forwarded Messages]\n- Quarterly Report\nRevenue is **up 12%**\nQ1: 100\nQ2: 140",
+    );
+  });
+
+  it("keeps a placeholder when an interactive card carries no text", () => {
+    const content = JSON.stringify([
+      {
+        message_id: "container",
+        msg_type: "merge_forward",
+        body: { content: JSON.stringify({ text: "Merged and Forwarded Message" }) },
+      },
+      {
+        message_id: "image-only-card",
+        upper_message_id: "container",
+        msg_type: "interactive",
+        body: { content: JSON.stringify({ elements: [{ tag: "img", img_key: "img_xxx" }] }) },
+        create_time: "1000",
+      },
+    ]);
+
+    expect(parseMergeForwardContent({ content })).toBe(
+      "[Merged and Forwarded Messages]\n- [Interactive Card]",
+    );
+  });
+
+  it("resolves template variables in interactive card sub-messages", () => {
+    const card = {
+      schema: "2.0",
+      template_variable: { name: "Bob", count: 3 },
+      body: {
+        elements: [{ tag: "markdown", content: "Hello ${name}, you have {{ count }} updates" }],
+      },
+    };
+    const content = JSON.stringify([
+      {
+        message_id: "container",
+        msg_type: "merge_forward",
+        body: { content: JSON.stringify({ text: "Merged and Forwarded Message" }) },
+      },
+      {
+        message_id: "card",
+        upper_message_id: "container",
+        msg_type: "interactive",
+        body: { content: JSON.stringify(card) },
+        create_time: "1000",
+      },
+    ]);
+
+    expect(parseMergeForwardContent({ content })).toBe(
+      "[Merged and Forwarded Messages]\n- Hello Bob, you have 3 updates",
+    );
+  });
+
+  it("emits a single locale for i18n interactive card sub-messages", () => {
+    const card = {
+      schema: "2.0",
+      i18n_elements: {
+        en_us: [{ tag: "markdown", content: "Hello" }],
+        zh_cn: [{ tag: "markdown", content: "你好" }],
+      },
+    };
+    const content = JSON.stringify([
+      {
+        message_id: "container",
+        msg_type: "merge_forward",
+        body: { content: JSON.stringify({ text: "Merged and Forwarded Message" }) },
+      },
+      {
+        message_id: "card",
+        upper_message_id: "container",
+        msg_type: "interactive",
+        body: { content: JSON.stringify(card) },
+        create_time: "1000",
+      },
+    ]);
+
+    expect(parseMergeForwardContent({ content })).toBe("[Merged and Forwarded Messages]\n- Hello");
   });
 
   it("falls back when merge_forward API returns no sub-messages", async () => {

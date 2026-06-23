@@ -1,6 +1,7 @@
 // Feishu plugin module implements bot content behavior.
 import { parseStrictNonNegativeInteger } from "openclaw/plugin-sdk/number-runtime";
 import type { ClawdbotConfig } from "../runtime-api.js";
+import { extractFeishuCardText } from "./card-content.js";
 import { buildFeishuConversationId } from "./conversation-id.js";
 import { normalizeFeishuExternalKey } from "./external-keys.js";
 import { saveMessageResourceFeishu } from "./media.js";
@@ -195,6 +196,8 @@ function formatSubMessageContent(content: string, contentType: string): string {
         return "[Video]";
       case "sticker":
         return "[Sticker]";
+      case "interactive":
+        return extractFeishuCardText(parsed) || "[Interactive Card]";
       case "merge_forward":
         return "[Nested Merged Forward]";
       default:
