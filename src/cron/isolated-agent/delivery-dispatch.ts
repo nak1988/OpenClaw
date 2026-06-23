@@ -613,6 +613,14 @@ function canonicalizeDirectCronRouteSessionKey(params: {
   return `${canonicalBase}:thread:${thread.threadId}`;
 }
 
+type ResolvedDirectCronDeliverySession = {
+  sessionKey: string;
+  /** Whether the resolved session is a routed per-channel-peer session
+   *  (non-main, non-threaded-main). Mirror writes to such sessions can
+   *  race the embedded runner session lock (issue #84583). */
+  isRoutedPeerSession: boolean;
+};
+
 // Resolves the session for a concrete visible delivery target and ensures the
 // outbound session exists before cron awareness or transcript code references it.
 async function resolveCronDeliveryRouteSessionKey(params: {
@@ -622,7 +630,7 @@ async function resolveCronDeliveryRouteSessionKey(params: {
   agentSessionKey: string;
   delivery: SuccessfulDeliveryTarget;
   warningContext: string;
-}): Promise<string> {
+}): Promise<ResolvedDirectCronDeliverySession> {
   try {
     const { resolveOutboundSessionRoute, ensureOutboundSessionEntry } =
       await loadOutboundSessionRuntime();
@@ -637,7 +645,7 @@ async function resolveCronDeliveryRouteSessionKey(params: {
     });
     const routeSessionKey = route?.sessionKey?.trim();
     if (!route || !routeSessionKey) {
-      return params.agentSessionKey;
+      return { sessionKey: params.agentSessionKey, isRoutedPeerSession: false };
     }
     const canonicalRouteSessionKey = canonicalizeDirectCronRouteSessionKey({
       cfg: params.cfg,
@@ -658,6 +666,24 @@ async function resolveCronDeliveryRouteSessionKey(params: {
             sessionKey: canonicalRouteSessionKey,
             baseSessionKey: canonicalRouteBaseSessionKey,
           };
+    // Determine if the resolved session is a routed per-channel-peer session.
+    // Mirror writes to such sessions can race the embedded runner session lock
+    // and trigger EmbeddedAttemptSessionTakeoverError (issue #84583).
+    const agentMainSessionKey = resolveAgentMainSessionKey({
+      cfg: params.cfg,
+      agentId: params.agentId,
+    });
+    const globalMainSessionKey = resolveMainSessionKey(params.cfg);
+    const isMainSession =
+      isSameSessionKey(canonicalRouteSessionKey, agentMainSessionKey) ||
+      isSameSessionKey(canonicalRouteSessionKey, globalMainSessionKey);
+    const threadSuffix = parseThreadSessionSuffix(canonicalRouteSessionKey);
+    const isThreadedMainSession =
+      threadSuffix !== undefined &&
+      (isSameSessionKey(threadSuffix.baseSessionKey, agentMainSessionKey) ||
+        isSameSessionKey(threadSuffix.baseSessionKey, globalMainSessionKey));
+    const isRoutedPeerSession = !isMainSession && !isThreadedMainSession;
+
     // Bootstrap metadata for a cron-originated first contact so the resolved
     // outbound session is visible to session history before transcript append.
     await ensureOutboundSessionEntry({
@@ -666,12 +692,12 @@ async function resolveCronDeliveryRouteSessionKey(params: {
       accountId: params.delivery.accountId,
       route: canonicalRoute,
     });
-    return canonicalRouteSessionKey;
+    return { sessionKey: canonicalRouteSessionKey, isRoutedPeerSession };
   } catch (err) {
     await logCronDeliveryWarn(
       `[cron:${params.jobId}] failed to resolve destination session for ${params.warningContext}: ${formatErrorMessage(err)}`,
     );
-    return params.agentSessionKey;
+    return { sessionKey: params.agentSessionKey, isRoutedPeerSession: false };
   }
 }
 
@@ -682,11 +708,11 @@ export async function resolveDirectCronDeliverySessionKey(params: {
   agentId: string;
   agentSessionKey: string;
   delivery: SuccessfulDeliveryTarget;
-}): Promise<string> {
+}): Promise<ResolvedDirectCronDeliverySession> {
   if (isCustomCronSessionTarget(params.job.sessionTarget)) {
     // Custom session targets are already caller-selected; do not remap them
     // through outbound routing or the explicit session identity would drift.
-    return params.agentSessionKey;
+    return { sessionKey: params.agentSessionKey, isRoutedPeerSession: false };
   }
 
   return await resolveCronDeliveryRouteSessionKey({
@@ -777,7 +803,7 @@ export async function queueCronMessageToolDeliveryAwareness(params: {
       continue;
     }
     seen.add(dedupeKey);
-    const targetSessionKey = await resolveCronDeliveryRouteSessionKey({
+    const { sessionKey: targetSessionKey } = await resolveCronDeliveryRouteSessionKey({
       cfg: params.cfg,
       jobId: params.job.id,
       agentId: params.agentId,
@@ -1061,7 +1087,10 @@ export async function dispatchCronDelivery(
         delivered = true;
         return null;
       }
-      const deliverySessionKey = await resolveDirectCronDeliverySessionKey({
+      const {
+        sessionKey: deliverySessionKey,
+        isRoutedPeerSession: deliverySessionIsRoutedPeerSession,
+      } = await resolveDirectCronDeliverySessionKey({
         cfg: params.cfgWithAgentDefaults,
         job: params.job,
         agentId: params.agentId,
@@ -1195,8 +1224,13 @@ export async function dispatchCronDelivery(
         mirrorTargetsAwarenessMainSession &&
         params.job.sessionTarget === "isolated" &&
         delivery.mode !== "explicit";
+      // Mirror writes to routed per-channel-peer sessions can race the
+      // embedded runner session lock and trigger EmbeddedAttemptSessionTakeoverError,
+      // aborting in-flight user chat responses (issue #84583). Skip mirror for
+      // these sessions; the direct channel send already delivers the message.
       if (
         delivered &&
+        !deliverySessionIsRoutedPeerSession &&
         !deliveryWillReachAwarenessMainSession &&
         !mirrorWouldBypassIsolatedAwarenessPolicy
       ) {
