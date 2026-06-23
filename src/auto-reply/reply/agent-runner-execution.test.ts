@@ -434,6 +434,7 @@ function createMockReplyOperation(): {
       fail: failMock,
       abortByUser: vi.fn(),
       abortForRestart: vi.fn(),
+      abortForStuckRecovery: vi.fn(),
     },
   };
 }
