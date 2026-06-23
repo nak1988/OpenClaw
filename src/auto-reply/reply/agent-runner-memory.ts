@@ -969,6 +969,9 @@ export async function runPreflightCompactionIfNeeded(params: {
         entry.sessionId === params.followupRun.run.sessionId ? entry.agentHarnessId : undefined,
       thinkLevel: params.followupRun.run.thinkLevel,
       bashElevated: params.followupRun.run.bashElevated,
+      ...(params.replyOperation.explicitAbortSignal
+        ? { abortSignal: params.replyOperation.explicitAbortSignal }
+        : {}),
       trigger: "budget",
       force: true,
       forcePreflight: true,
@@ -978,7 +981,6 @@ export async function runPreflightCompactionIfNeeded(params: {
       contextTokenBudget: contextWindowTokens,
       currentTokenCount: tokenCountForCompaction ?? freshPersistedTokens,
       ownerNumbers: params.followupRun.run.ownerNumbers,
-      abortSignal: params.replyOperation.abortSignal,
     });
 
     if (!result?.ok) {
