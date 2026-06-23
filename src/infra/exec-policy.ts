@@ -17,12 +17,14 @@ export function applyExecPolicyLayer<TBase extends ExecPolicyLayer>(
   }
   if (layer.mode) {
     return {
+      ...base,
       mode: layer.mode,
       ...resolveExecPolicyForMode(layer.mode),
     } as TBase & ExecPolicyLayer;
   }
   if (layer.security !== undefined || layer.ask !== undefined) {
     return {
+      ...base,
       security: layer.security ?? base.security,
       ask: layer.ask ?? base.ask,
     } as TBase & ExecPolicyLayer;
