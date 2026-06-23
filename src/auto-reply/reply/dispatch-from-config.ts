@@ -1304,7 +1304,23 @@ export async function dispatchReplyFromConfig(
   // Inherited sessions_send routes carry thread ids only when the stored route
   // proves the thread came from an explicit target, not session normalization.
   const routeReplyThreadId = replyRoute.threadId ?? routeThreadId;
-  const inboundAudio = hasInboundAudio(ctx);
+  const inboundAudio =
+    hasInboundAudio(ctx) || sessionStoreEntry.entry?.steeredInboundAudio === true;
+  // Clear the one-shot steered-audio marker after consuming it, so subsequent
+  // text-only turns in the same session do not incorrectly inherit voice behavior.
+  if (
+    sessionStoreEntry.entry?.steeredInboundAudio &&
+    sessionStoreEntry.storePath &&
+    sessionStoreEntry.sessionKey
+  ) {
+    await updateSessionStoreEntry({
+      storePath: sessionStoreEntry.storePath,
+      sessionKey: sessionStoreEntry.sessionKey,
+      skipMaintenance: true,
+      takeCacheOwnership: true,
+      update: () => ({ steeredInboundAudio: undefined }),
+    });
+  }
   const sessionTtsAuto = normalizeTtsAutoMode(sessionStoreEntry.entry?.ttsAuto);
   const workspaceDir = resolveAgentWorkspaceDir(cfg, sessionAgentId);
   let dispatchReplyOperation: ReplyOperation | undefined;
