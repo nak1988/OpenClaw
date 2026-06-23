@@ -130,14 +130,24 @@ export function registerWorkboardCli(params: { program: Command; store: Workboar
     .description("List Workboard cards")
     .option("--board <id>", "Board id")
     .option("--status <status>", "Filter by status")
+    .option("--include-archived", "Include archived cards (default false)", false)
     .option("--json", "Print JSON", false)
-    .action(async (options: JsonOptions & { board?: string; status?: string }) => {
-      let cards = await params.store.list({ boardId: options.board });
-      if (options.status) {
-        cards = cards.filter((card) => card.status === options.status);
-      }
-      writeCards(cards, options);
-    });
+    .action(
+      async (
+        options: JsonOptions & { board?: string; status?: string; includeArchived?: boolean },
+      ) => {
+        let cards = await params.store.list({ boardId: options.board });
+        if (options.status) {
+          cards = cards.filter((card) => card.status === options.status);
+        }
+        // Only filter archived cards from human-readable output; JSON is a
+        // backward-compatible machine contract that must keep returning all cards.
+        if (!options.json && !options.includeArchived) {
+          cards = cards.filter((card) => !card.metadata?.archivedAt);
+        }
+        writeCards(cards, options);
+      },
+    );
 
   workboard
     .command("create")
