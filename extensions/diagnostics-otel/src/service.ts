@@ -156,7 +156,7 @@ const NO_CONTENT_CAPTURE: OtelContentCapturePolicy = {
   toolOutputs: false,
   systemPrompt: false,
   toolDefinitions: false,
-  logBodies: false,
+  logBodies: true,
 };
 
 function normalizeEndpoint(endpoint?: string): string | undefined {
@@ -547,7 +547,7 @@ function resolveContentCapturePolicy(value: unknown): OtelContentCapturePolicy {
     toolOutputs: config.toolOutputs === true,
     systemPrompt: config.systemPrompt === true,
     toolDefinitions: config.toolDefinitions === true,
-    logBodies: false,
+    logBodies: config.logBodies === true,
   };
 }
 
