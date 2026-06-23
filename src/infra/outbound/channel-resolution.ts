@@ -199,6 +199,31 @@ function resolveActivatedOutboundPluginFromRuntimeRegistries(
   return resolveValueFromRuntimeRegistries(channel, resolveActivatedOutboundPlugin);
 }
 
+// Delivery gating: only plugins that can actually emit a message qualify for the
+// hot send path, so setup-only/non-send shells are skipped before delivery.
+function channelPluginCanSend(plugin: ChannelPlugin | undefined): boolean {
+  const outbound = plugin?.outbound;
+  // Gateway-mode plugins deliver through callMessageGateway and carry no local
+  // send methods; the send-capability gate only guards direct delivery and
+  // recovery, so a declared gateway plugin is deliverable on its own.
+  if (outbound?.deliveryMode === "gateway") {
+    return true;
+  }
+  // Direct/hybrid delivery flows through createPluginHandler (deliver.ts), which
+  // returns null unless a text sender exists, so media/payload/formatted-only
+  // surfaces riding that handler are not independently deliverable and would
+  // later fail with "Outbound not configured". Poll is the one non-text surface
+  // that delivers on its own: sendPoll() (message.ts) routes through the gateway
+  // gated solely by outbound.sendPoll. Gate on exactly those deliverable terms.
+  return Boolean(outbound?.sendText ?? plugin?.message?.send?.text ?? outbound?.sendPoll);
+}
+
+function resolveSendCapablePluginFromRuntimeRegistries(channel: string): ChannelPlugin | undefined {
+  return resolveValueFromRuntimeRegistries(channel, (plugin) =>
+    channelPluginCanSend(plugin) ? plugin : undefined,
+  );
+}
+
 /** Resolves a deliverable outbound channel plugin, optionally bootstrapping it. */
 export function resolveOutboundChannelPlugin(params: {
   channel: string;
@@ -243,6 +268,47 @@ export function resolveOutboundChannelPlugin(params: {
     bundled: resolve(),
     requireActivatedRuntime: true,
   });
+}
+
+/** Resolves a deliverable outbound channel plugin that has send capability. */
+export function resolveOutboundChannelPluginForDelivery(params: {
+  channel: string;
+  cfg?: OpenClawConfig;
+  allowBootstrap?: boolean;
+}): ChannelPlugin | undefined {
+  // Reuse the shared normalize-with-bootstrap path so external channel
+  // ids/aliases whose runtime is not yet registered resolve the same way as the
+  // other resolvers; without it a raw external id would be rejected before
+  // bootstrap and existing sends would fail with "Unknown channel".
+  const { channel: normalized, didBootstrap } = normalizeOutboundChannelForResolution(params);
+  if (!normalized) {
+    return undefined;
+  }
+
+  // The send-capability gate stays here so a setup-only shell can never shadow
+  // the real runtime sender on the hot send path.
+  const resolveCurrent = () => {
+    const loaded = getLoadedChannelPlugin(normalized);
+    if (channelPluginCanSend(loaded)) {
+      return loaded;
+    }
+    const runtime = resolveSendCapablePluginFromRuntimeRegistries(normalized);
+    if (runtime) {
+      return runtime;
+    }
+    const bundled = getChannelPlugin(normalized);
+    return channelPluginCanSend(bundled) ? bundled : undefined;
+  };
+
+  const current = resolveCurrent();
+  // `|| didBootstrap` avoids a second bootstrap when the shared normalize path
+  // already bootstrapped this channel.
+  if (current || params.allowBootstrap !== true || didBootstrap) {
+    return current;
+  }
+
+  maybeBootstrapChannelPlugin({ channel: normalized, cfg: params.cfg });
+  return resolveCurrent();
 }
 
 /** Resolves the message adapter for a deliverable outbound channel. */
