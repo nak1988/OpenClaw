@@ -116,11 +116,21 @@ function resolvePayloadReceiptKind(
   if (ctx.mediaUrl || ctx.payload.mediaUrl || ctx.payload.mediaUrls?.length) {
     return "media";
   }
-  if (ctx.payload.text?.trim() || ctx.text.trim()) {
-    return "text";
-  }
   if (ctx.payload.presentation?.blocks?.length || ctx.payload.interactive) {
     return "card";
+  }
+  // After renderPresentationForDelivery consumes the presentation, rendered
+  // presentation data may live in channelData instead of the top-level field.
+  if (
+    ctx.payload.channelData &&
+    typeof ctx.payload.channelData === "object" &&
+    !Array.isArray(ctx.payload.channelData) &&
+    Object.keys(ctx.payload.channelData).length > 0
+  ) {
+    return "card";
+  }
+  if (ctx.payload.text?.trim() || ctx.text.trim()) {
+    return "text";
   }
   return "unknown";
 }

@@ -137,6 +137,73 @@ describe("createChannelMessageAdapterFromOutbound", () => {
     expect(result?.receipt.parts[0]?.kind).toBe("card");
   });
 
+  it("returns card kind when presentation is present alongside text", async () => {
+    const sendPayload = vi.fn(async (_request: ChannelMessageSendPayloadContext) => ({
+      channel: "demo",
+      messageId: "card-2",
+    }));
+    const adapter = createChannelMessageAdapterFromOutbound({
+      outbound: { sendPayload },
+    });
+
+    const result = await adapter.send?.payload?.({
+      cfg,
+      to: "room-1",
+      text: "Fallback text",
+      payload: {
+        text: "Fallback text",
+        presentation: { blocks: [{ type: "divider" }] },
+      },
+    });
+
+    expect(result?.receipt.parts[0]?.kind).toBe("card");
+  });
+
+  it("returns card kind for payloads with channelData (post-renderPresentation)", async () => {
+    const sendPayload = vi.fn(async (_request: ChannelMessageSendPayloadContext) => ({
+      channel: "demo",
+      messageId: "card-3",
+    }));
+    const adapter = createChannelMessageAdapterFromOutbound({
+      outbound: { sendPayload },
+    });
+
+    const result = await adapter.send?.payload?.({
+      cfg,
+      to: "room-1",
+      text: "test",
+      payload: {
+        text: "test",
+        channelData: {
+          slack: {
+            presentationBlocks: [{ type: "divider" }],
+          },
+        },
+      },
+    });
+
+    expect(result?.receipt.parts[0]?.kind).toBe("card");
+  });
+
+  it("returns text kind for payloads with only text and no rich content", async () => {
+    const sendPayload = vi.fn(async (_request: ChannelMessageSendPayloadContext) => ({
+      channel: "demo",
+      messageId: "msg-2",
+    }));
+    const adapter = createChannelMessageAdapterFromOutbound({
+      outbound: { sendPayload },
+    });
+
+    const result = await adapter.send?.payload?.({
+      cfg,
+      to: "room-1",
+      text: "hello",
+      payload: { text: "hello" },
+    });
+
+    expect(result?.receipt.parts[0]?.kind).toBe("text");
+  });
+
   it("wraps outbound poll sends with poll receipts", async () => {
     const sendPoll = vi.fn(async (_request: ChannelMessageSendPollContext) => ({
       channel: "demo",

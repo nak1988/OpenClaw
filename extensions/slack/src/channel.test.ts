@@ -1362,3 +1362,49 @@ describe("slackPlugin config", () => {
     expect(snapshot?.signingSecretStatus).toBe("configured_unavailable");
   });
 });
+
+describe("slackChannelOutbound renderPresentation", () => {
+  it("exposes renderPresentation on the channel outbound adapter", () => {
+    // The channel outbound adapter must expose renderPresentation so the
+    // core delivery path can invoke it before sendPayload dispatches.
+    const channelRenderPresentation = slackPlugin.outbound?.renderPresentation;
+    expect(channelRenderPresentation).toBeDefined();
+    expect(typeof channelRenderPresentation).toBe("function");
+  });
+
+  it("delegates to slackOutbound.renderPresentation and returns presentationBlocks", async () => {
+    // dividers produce Slack-native blocks, so renderPresentation should
+    // return a payload with channelData.slack.presentationBlocks.
+    const channelRenderPresentation = slackPlugin.outbound?.renderPresentation;
+    if (!channelRenderPresentation) {
+      throw new Error("channel renderPresentation unavailable");
+    }
+
+    const payload = { text: "Fallback" };
+    const presentation = {
+      blocks: [{ type: "divider" as const }],
+    };
+
+    const result = await channelRenderPresentation({
+      payload,
+      presentation,
+      ctx: {
+        cfg: {},
+        to: "C12345",
+        text: "Fallback",
+        payload,
+      },
+    });
+
+    expect(result).not.toBeNull();
+    const channelData = (result as Record<string, unknown>)?.channelData as
+      | Record<string, unknown>
+      | undefined;
+    const slackData = channelData?.slack as
+      | { presentationBlocks?: Array<{ type: string }> }
+      | undefined;
+    expect(slackData?.presentationBlocks).toBeDefined();
+    expect(slackData?.presentationBlocks?.length).toBeGreaterThan(0);
+    expect(slackData?.presentationBlocks?.[0]?.type).toBe("divider");
+  });
+});
