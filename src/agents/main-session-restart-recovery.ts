@@ -411,6 +411,18 @@ function isApprovalPendingToolResult(message: unknown): boolean {
   return (details as { status?: unknown }).status === "approval-pending";
 }
 
+function findLastUserMessage(messages: unknown[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || typeof msg !== "object") continue;
+    const role = (msg as { role?: unknown }).role;
+    if (role !== "user") continue;
+    const content = (msg as { content?: unknown }).content;
+    if (typeof content === "string") return content;
+  }
+  return undefined;
+}
+
 function resolveMainSessionResumeBlockReason(messages: unknown[]): string | null {
   const lastMeaningful = messages.toReversed().find(isMeaningfulTailMessage);
   if (!lastMeaningful || !isResumableTailMessage(lastMeaningful)) {
@@ -422,7 +434,21 @@ function resolveMainSessionResumeBlockReason(messages: unknown[]): string | null
   return null;
 }
 
-function buildResumeMessage(pendingFinalDeliveryText?: string | null): string {
+function buildResumeMessage(
+  pendingFinalDeliveryText?: string | null,
+  recoveredUserMessage?: string,
+): string {
+  if (recoveredUserMessage) {
+    const truncated =
+      recoveredUserMessage.length > 500
+        ? `${recoveredUserMessage.slice(0, 500)}...`
+        : recoveredUserMessage;
+    return (
+      "[System] I was interrupted mid-action by a gateway restart. " +
+      `Your original request was: "${truncated}". ` +
+      "Continuing from the existing transcript. Do not ask the user to repeat themselves."
+    );
+  }
   const base =
     "[System] Your previous turn was interrupted by a gateway restart while " +
     "OpenClaw was waiting on tool/model work. Continue from the existing " +
@@ -567,6 +593,7 @@ async function resumeMainSession(params: {
   storePath: string;
   sessionKey: string;
   pendingFinalDeliveryText?: string | null;
+  recoveredUserMessage?: string;
 }): Promise<boolean> {
   const sanitizedPendingText =
     typeof params.pendingFinalDeliveryText === "string"
@@ -579,7 +606,7 @@ async function resumeMainSession(params: {
   });
   try {
     const agentParams: Record<string, unknown> = {
-      message: buildResumeMessage(sanitizedPendingText),
+      message: buildResumeMessage(sanitizedPendingText, params.recoveredUserMessage),
       sessionKey: params.sessionKey,
       idempotencyKey: crypto.randomUUID(),
       deliver: Boolean(deliveryContext),
@@ -825,6 +852,27 @@ async function recoverStore(params: {
 
     const resumeBlockReason = resolveMainSessionResumeBlockReason(messages);
     if (resumeBlockReason) {
+      const lastMessage = messages[messages.length - 1];
+      const isNonResumableAssistantTail =
+        resumeBlockReason === "transcript tail is not resumable" &&
+        !isApprovalPendingToolResult(lastMessage);
+      if (isNonResumableAssistantTail) {
+        const lastUserMessage = findLastUserMessage(messages);
+        if (lastUserMessage) {
+          const resumed = await resumeMainSession({
+            cfg: params.cfg,
+            entry,
+            storePath: params.storePath,
+            sessionKey,
+            recoveredUserMessage: lastUserMessage,
+          });
+          if (resumed) {
+            params.resumedSessionKeys.add(resumeDedupeKey);
+            result.recovered++;
+            continue;
+          }
+        }
+      }
       await sendUnresumableSessionNotice({
         cfg: params.cfg,
         entry,
