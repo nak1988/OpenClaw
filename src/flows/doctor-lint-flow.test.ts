@@ -39,6 +39,28 @@ describe("runDoctorLintChecks", () => {
     expect(result.findings.map((finding) => finding.checkId)).toEqual(["a"]);
   });
 
+  it("skips non-default checks unless they are explicitly selected", async () => {
+    const checks = [
+      check("default", async () => [{ checkId: "default", severity: "warning", message: "warn" }]),
+      {
+        ...check("explicit", async () => [
+          { checkId: "explicit", severity: "warning", message: "warn" },
+        ]),
+        defaultEnabled: false,
+      },
+    ];
+
+    const broad = await runDoctorLintChecks(ctx, { checks });
+    expect(broad.checksRun).toBe(1);
+    expect(broad.checksSkipped).toBe(1);
+    expect(broad.findings.map((finding) => finding.checkId)).toEqual(["default"]);
+
+    const selected = await runDoctorLintChecks(ctx, { checks, onlyIds: ["explicit"] });
+    expect(selected.checksRun).toBe(1);
+    expect(selected.checksSkipped).toBe(1);
+    expect(selected.findings.map((finding) => finding.checkId)).toEqual(["explicit"]);
+  });
+
   it("supports single-run checks in lint mode", async () => {
     const runnable: RunnableHealthCheck = {
       id: "run-check",
