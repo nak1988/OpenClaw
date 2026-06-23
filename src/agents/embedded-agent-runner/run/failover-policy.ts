@@ -178,7 +178,16 @@ export function resolveRunFailoverDecision(params: RunFailoverDecisionParams): R
         reason: params.failoverReason,
       };
     }
-    if (params.harnessOwnsTransport && params.failoverReason === "timeout") {
+    // Harness-owned transports implement their own retry envelope. Plugin-harness
+    // lifecycle timeouts (aborted by the harness) keep the isolation policy from
+    // #86476 — they surface immediately so the harness owns the retry. A direct
+    // provider timeout (not aborted, e.g. Ollama HTTP timeout) still honors an
+    // explicitly configured model fallback (#95574).
+    if (
+      params.harnessOwnsTransport &&
+      params.failoverReason === "timeout" &&
+      (params.aborted || !(params.fallbackConfigured && params.failoverFailure))
+    ) {
       return {
         action: "surface_error",
         reason: params.failoverReason,

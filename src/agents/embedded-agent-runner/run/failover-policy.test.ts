@@ -246,6 +246,60 @@ describe("resolveRunFailoverDecision", () => {
     });
   });
 
+  it("falls back on prompt harness-owned transport timeout when fallback is configured (#95574)", () => {
+    expect(
+      resolveRunFailoverDecision({
+        stage: "prompt",
+        aborted: false,
+        externalAbort: false,
+        harnessOwnsTransport: true,
+        fallbackConfigured: true,
+        failoverFailure: true,
+        failoverReason: "timeout",
+        profileRotated: false,
+      }),
+    ).toEqual({
+      action: "fallback_model",
+      reason: "timeout",
+    });
+  });
+
+  it("surfaces error on prompt harness-owned transport timeout when no fallback is configured (#95574)", () => {
+    expect(
+      resolveRunFailoverDecision({
+        stage: "prompt",
+        aborted: false,
+        externalAbort: false,
+        harnessOwnsTransport: true,
+        fallbackConfigured: false,
+        failoverFailure: true,
+        failoverReason: "timeout",
+        profileRotated: false,
+      }),
+    ).toEqual({
+      action: "surface_error",
+      reason: "timeout",
+    });
+  });
+
+  it("preserves plugin-harness timeout isolation: aborted harness timeout surfaces error even with fallback (#86476)", () => {
+    expect(
+      resolveRunFailoverDecision({
+        stage: "prompt",
+        aborted: true,
+        externalAbort: false,
+        harnessOwnsTransport: true,
+        fallbackConfigured: true,
+        failoverFailure: true,
+        failoverReason: "timeout",
+        profileRotated: false,
+      }),
+    ).toEqual({
+      action: "surface_error",
+      reason: "timeout",
+    });
+  });
+
   it("does not rotate or fallback assistant timeouts that fired during tool execution (#52147)", () => {
     expect(
       resolveRunFailoverDecision({
@@ -563,11 +617,32 @@ describe("resolveRunFailoverDecision", () => {
     });
   });
 
-  it("surfaces harness-owned prompt timeouts instead of falling back", () => {
+  it("falls back on harness-owned prompt timeout when fallback is configured (#95574)", () => {
     expect(
       resolveRunFailoverDecision({
         stage: "prompt",
         aborted: false,
+        externalAbort: false,
+        fallbackConfigured: true,
+        failoverFailure: true,
+        failoverReason: "timeout",
+        harnessOwnsTransport: true,
+        profileRotated: true,
+      }),
+    ).toEqual({
+      action: "fallback_model",
+      reason: "timeout",
+    });
+  });
+
+  it("surfaces error on harness-owned plugin lifecycle timeout even with fallback (#86476)", () => {
+    // Plugin-harness lifecycle timeouts (aborted=true) keep isolation policy:
+    // the harness owns the retry, so OpenClaw should surface immediately even
+    // when a model fallback is configured.
+    expect(
+      resolveRunFailoverDecision({
+        stage: "prompt",
+        aborted: true,
         externalAbort: false,
         fallbackConfigured: true,
         failoverFailure: true,
