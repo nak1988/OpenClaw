@@ -15,7 +15,7 @@ import type { FastMode } from "@openclaw/normalization-core/string-coerce";
 export type BuildStatusTextParams = {
   cfg: OpenClawConfig;
   sessionEntry?: SessionEntry;
-  sessionKey: string;
+  sessionKey?: string;
   parentSessionKey?: string;
   sessionScope?: SessionScope;
   storePath?: string;

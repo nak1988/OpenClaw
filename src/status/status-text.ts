@@ -38,6 +38,7 @@ import {
   loadProviderUsageSummary,
   resolveUsageProviderId,
 } from "../infra/provider-usage.js";
+import { logWarn } from "../logger.js";
 import { normalizeAccountId } from "../routing/account-id.js";
 import { resolveNormalizedAccountEntry } from "../routing/account-lookup.js";
 import {
@@ -92,52 +93,38 @@ function resolveStatusChannelFeatureLine(params: {
     : "Telegram rich messages: off · set channels.telegram.richMessages=true for tables/details/rich media";
 }
 
-let statusMessageRuntimePromise: Promise<typeof import("../auto-reply/status.runtime.js")> | null =
-  null;
-let agentHarnessSelectionRuntimePromise: Promise<
-  typeof import("../agents/harness/selection.js")
-> | null = null;
-let statusQueueRuntimePromise: Promise<typeof import("./status-queue.runtime.js")> | null = null;
-let statusSubagentsRuntimePromise: Promise<typeof import("./status-subagents.runtime.js")> | null =
-  null;
-let statusPluginHealthRuntimePromise: Promise<
-  typeof import("./status-plugin-health.runtime.js")
-> | null = null;
-
-function loadStatusMessageRuntime(): Promise<typeof import("../auto-reply/status.runtime.js")> {
-  const runtimePromise = (statusMessageRuntimePromise ??=
-    import("./status-message.runtime.js").then((module) =>
-      module.loadStatusMessageRuntimeModule(),
-    ));
-  return runtimePromise;
+/**
+ * Lazy-loads a status sub-module with transient-failure retry. A successful
+ * load is cached for the process lifetime; a rejected load is NOT cached, so
+ * a one-off import failure (cold-prewarm EMFILE race, etc.) degrades only a
+ * single /status call and the next one retries the import (#94626).
+ */
+function lazyStatusModule<T>(load: () => Promise<T>): () => Promise<T> {
+  let cached: Promise<T> | null = null;
+  return () => {
+    cached ??= load().catch((err: unknown) => {
+      cached = null;
+      throw err;
+    });
+    return cached;
+  };
 }
 
-function loadAgentHarnessSelectionRuntime(): Promise<
-  typeof import("../agents/harness/selection.js")
-> {
-  const runtimePromise = (agentHarnessSelectionRuntimePromise ??=
-    import("../agents/harness/selection.js"));
-  return runtimePromise;
-}
+const loadStatusMessageRuntime = lazyStatusModule(() =>
+  import("./status-message.runtime.js").then((m) => m.loadStatusMessageRuntimeModule()),
+);
 
-function loadStatusSubagentsRuntime(): Promise<typeof import("./status-subagents.runtime.js")> {
-  const runtimePromise = (statusSubagentsRuntimePromise ??=
-    import("./status-subagents.runtime.js"));
-  return runtimePromise;
-}
+const loadAgentHarnessSelectionRuntime = lazyStatusModule(
+  () => import("../agents/harness/selection.js"),
+);
 
-function loadStatusQueueRuntime(): Promise<typeof import("./status-queue.runtime.js")> {
-  const runtimePromise = (statusQueueRuntimePromise ??= import("./status-queue.runtime.js"));
-  return runtimePromise;
-}
+const loadStatusSubagentsRuntime = lazyStatusModule(() => import("./status-subagents.runtime.js"));
 
-function loadStatusPluginHealthRuntime(): Promise<
-  typeof import("./status-plugin-health.runtime.js")
-> {
-  const runtimePromise = (statusPluginHealthRuntimePromise ??=
-    import("./status-plugin-health.runtime.js"));
-  return runtimePromise;
-}
+const loadStatusQueueRuntime = lazyStatusModule(() => import("./status-queue.runtime.js"));
+
+const loadStatusPluginHealthRuntime = lazyStatusModule(
+  () => import("./status-plugin-health.runtime.js"),
+);
 
 // Context lookup stays synchronous/non-refreshing so status output does not
 // trigger provider/catalog IO while rendering a command response.
@@ -257,7 +244,7 @@ async function resolveStatusHarnessId(params: {
   provider: string;
   model: string;
   agentId: string;
-  sessionKey: string;
+  sessionKey?: string;
   sessionEntry?: SessionEntry;
 }): Promise<string | undefined> {
   try {
@@ -323,7 +310,22 @@ async function resolveRuntimePluginHealthLine(): Promise<string> {
 
 // Public status text builder for CLI/chat status commands. It resolves dynamic
 // runtime details just-in-time and returns the formatted multiline status body.
+//
+// The function wraps its entire body in try-catch so that any dynamic import
+// failure, runtime data collection error, or lazy module unavailability
+// produces a graceful degradation message instead of a silent rejection that
+// would leave LINE/webhook callers with no reply (#94626).
 export async function buildStatusText(params: BuildStatusTextParams): Promise<string> {
+  try {
+    return await buildStatusTextImpl(params);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logWarn(`buildStatusText failed, returning degraded status: ${message}`);
+    return "⚠️ Status generation failed. Please try again. If this persists, check gateway logs for details.";
+  }
+}
+
+async function buildStatusTextImpl(params: BuildStatusTextParams): Promise<string> {
   const {
     cfg,
     sessionEntry,
