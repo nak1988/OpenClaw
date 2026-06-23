@@ -832,4 +832,42 @@ describe("session-memory hook", () => {
     expect(memoryContent).toContain("user: Only message 1");
     expect(memoryContent).toContain("assistant: Only message 2");
   });
+
+  it("skips delivery-mirror and gateway-injected assistant rows (fixes #92563)", async () => {
+    const sessionContent = [
+      JSON.stringify({ type: "message", message: { role: "user", content: "What is 2+2?" } }),
+      JSON.stringify({
+        type: "message",
+        message: {
+          role: "assistant",
+          provider: "openclaw",
+          model: "claude",
+          content: [{ type: "thinking", text: "..." }, { type: "text", text: "2+2 = 4" }],
+        },
+      }),
+      JSON.stringify({
+        type: "message",
+        message: {
+          role: "assistant",
+          provider: "openclaw",
+          model: "delivery-mirror",
+          content: [{ type: "text", text: "2+2 = 4" }],
+        },
+      }),
+      JSON.stringify({
+        type: "message",
+        message: {
+          role: "assistant",
+          provider: "openclaw",
+          model: "gateway-injected",
+          content: [{ type: "text", text: "should be filtered" }],
+        },
+      }),
+    ].join("\n");
+
+    const memoryContent = await readSessionTranscript({ sessionContent });
+    const assistantLines = memoryContent!.split("\n").filter((l) => l.startsWith("assistant:"));
+    expect(assistantLines).toEqual(["assistant: 2+2 = 4"]);
+    expect(memoryContent).not.toContain("should be filtered");
+  });
 });
