@@ -1985,19 +1985,26 @@ function buildOpenAISdkRequestOptions(
   model: Model,
   signal?: AbortSignal,
   options?: { stream?: boolean },
-): { signal?: AbortSignal; timeout?: number; headers?: Record<string, string> } | undefined {
+  maxRetries?: number,
+): {
+  signal?: AbortSignal;
+  timeout?: number;
+  headers?: Record<string, string>;
+  maxRetries?: number;
+} | undefined {
   const timeout = resolveOpenAISdkTimeoutMs(model);
   const headers =
     options?.stream === true && usesNativeOpenAICodexResponsesBackend(model)
       ? { Accept: "text/event-stream" }
       : undefined;
-  if (timeout === undefined && !signal && !headers) {
+  if (timeout === undefined && !signal && !headers && maxRetries === undefined) {
     return undefined;
   }
   return {
     ...(headers ? { headers } : {}),
     ...(signal ? { signal } : {}),
     ...(timeout !== undefined ? { timeout } : {}),
+    ...(maxRetries !== undefined ? { maxRetries } : {}),
   };
 }
 
@@ -2082,9 +2089,12 @@ export function createOpenAIResponsesTransportStreamFn(): StreamFn {
           assertCodeModeResponsesToolSurface(params);
         }
         const requestStartedAt = Date.now();
-        const requestOptions = buildOpenAISdkRequestOptions(model, options?.signal, {
-          stream: true,
-        });
+        const requestOptions = buildOpenAISdkRequestOptions(
+          model,
+          options?.signal,
+          { stream: true },
+          options?.maxRetries,
+        );
         emitModelTransportDebug(
           log,
           `[responses] start provider=${model.provider} api=${model.api} model=${model.id} ` +
@@ -2533,7 +2543,12 @@ export function createAzureOpenAIResponsesTransportStreamFn(): StreamFn {
           assertCodeModeResponsesToolSurface(params);
         }
         const requestStartedAt = Date.now();
-        const requestOptions = buildOpenAISdkRequestOptions(model, options?.signal);
+        const requestOptions = buildOpenAISdkRequestOptions(
+          model,
+          options?.signal,
+          undefined,
+          options?.maxRetries,
+        );
         emitModelTransportDebug(
           log,
           `[responses] start provider=${model.provider} api=${model.api} model=${model.id} ` +
@@ -2794,7 +2809,7 @@ export function createOpenAICompletionsTransportStreamFn(): StreamFn {
         );
         const responseStream = (await client.chat.completions.create(
           params as never,
-          buildOpenAISdkRequestOptions(model, options?.signal),
+          buildOpenAISdkRequestOptions(model, options?.signal, undefined, options?.maxRetries),
         )) as unknown as AsyncIterable<ChatCompletionChunk>;
         stream.push({ type: "start", partial: output as never });
         await processOpenAICompletionsStream(responseStream, output, model, stream, {
