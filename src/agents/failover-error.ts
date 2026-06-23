@@ -344,15 +344,66 @@ function hasEmbeddedAttemptSessionTakeover(err: unknown, seen: Set<object> = new
   );
 }
 
+function isMissingToolResultText(value: string): boolean {
+  return (
+    value.includes("missing_tool_result") ||
+    /native Codex tool\.call without a matching tool\.result/i.test(value)
+  );
+}
+
+function hasMissingToolResultFailure(err: unknown, seen: Set<object> = new Set()): boolean {
+  if (typeof err === "string") {
+    return isMissingToolResultText(err);
+  }
+  if (!err || typeof err !== "object") {
+    return false;
+  }
+  if (seen.has(err)) {
+    return false;
+  }
+  seen.add(err);
+  const candidate = err as {
+    cause?: unknown;
+    code?: unknown;
+    detail?: unknown;
+    error?: unknown;
+    message?: unknown;
+    output?: unknown;
+    reason?: unknown;
+    result?: unknown;
+    status?: unknown;
+  };
+  const directValues = [
+    candidate.code,
+    candidate.message,
+    candidate.output,
+    candidate.reason,
+    candidate.status,
+  ];
+  if (directValues.some((value) => typeof value === "string" && isMissingToolResultText(value))) {
+    return true;
+  }
+  return [
+    candidate.error,
+    candidate.cause,
+    candidate.reason,
+    candidate.result,
+    candidate.detail,
+  ].some((value) => value !== err && hasMissingToolResultFailure(value, seen));
+}
+
 /**
- * True when the error is a local runtime coordination error (session write-lock
- * timeout or embedded attempt session takeover) rather than a provider/model
- * failure. The model fallback chain must abort on these instead of consuming
- * candidate slots — retrying any model would hit the same local condition.
- * See #83510.
+ * True when the error is a local runtime coordination/tool-execution error
+ * rather than a provider/model failure. The model fallback chain must abort on
+ * these instead of consuming candidate slots — retrying any model would hit the
+ * same local condition. See #83510 and #95474.
  */
 export function isNonProviderRuntimeCoordinationError(err: unknown): boolean {
-  if (!hasSessionWriteLockContention(err) && !hasEmbeddedAttemptSessionTakeover(err)) {
+  if (
+    !hasSessionWriteLockContention(err) &&
+    !hasEmbeddedAttemptSessionTakeover(err) &&
+    !hasMissingToolResultFailure(err)
+  ) {
     return false;
   }
   if (isFailoverError(err)) {
