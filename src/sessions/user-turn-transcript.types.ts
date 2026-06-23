@@ -25,6 +25,9 @@ export type UserTurnInput = {
   idempotencyKey?: string;
   provenance?: InputProvenance;
   mediaOnlyText?: string;
+  senderId?: string | null;
+  senderName?: string | null;
+  senderUsername?: string | null;
 };
 
 export type UserTurnTranscriptUpdateMode = "inline" | "none";
