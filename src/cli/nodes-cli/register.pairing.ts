@@ -65,6 +65,53 @@ async function resolveApproveScopesForRequest(
   }
 }
 
+function isUnknownNodePairRequestIdError(error: unknown): boolean {
+  const requestError = error as (Error & { gatewayCode?: unknown; details?: unknown }) | undefined;
+  const details = requestError?.details;
+  return (
+    requestError instanceof Error &&
+    requestError.name === "GatewayClientRequestError" &&
+    requestError.gatewayCode === "INVALID_REQUEST" &&
+    requestError.message === "unknown requestId" &&
+    details === undefined
+  );
+}
+
+function createNodePairRequestIdMessageError(message: string): Error {
+  const error = new Error(message);
+  error.name = "NodePairRequestIdMessageError";
+  error.toString = () => message;
+  return error;
+}
+
+async function buildUnknownNodePairRequestIdMessage(
+  opts: NodesRpcOpts,
+  requestId: string,
+): Promise<string> {
+  let pendingIds: string[];
+  try {
+    const result = await callNodePairApprovalGatewayCli(
+      "node.pair.list",
+      opts,
+      {},
+      { scopes: DEFAULT_NODE_PAIR_APPROVE_SCOPES },
+    );
+    pendingIds = parsePairingList(result)
+      .pending.map((request: PendingRequest) => request.requestId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+  } catch {
+    pendingIds = [];
+  }
+  const lines = [`Unknown node pairing requestId: ${requestId}`];
+  if (pendingIds.length > 0) {
+    lines.push(`Pending requestIds: ${pendingIds.join(", ")}`);
+  } else {
+    lines.push("No pending node pairing requests are currently visible.");
+  }
+  lines.push(`Run ${formatCliCommand("openclaw nodes pending")} to inspect current requests.`);
+  return lines.join("\n");
+}
+
 /** Register node pairing management commands. */
 export function registerNodesPairingCommands(nodes: Command) {
   nodesCallOpts(
@@ -107,16 +154,26 @@ export function registerNodesPairingCommands(nodes: Command) {
       .action(async (requestId: string, opts: NodesRpcOpts) => {
         await runNodesCommand("approve", async () => {
           const scopes = await resolveApproveScopesForRequest(opts, requestId);
-          const result = await callNodePairApprovalGatewayCli(
-            "node.pair.approve",
-            opts,
-            {
-              requestId,
-            },
-            {
-              scopes,
-            },
-          );
+          let result: unknown;
+          try {
+            result = await callNodePairApprovalGatewayCli(
+              "node.pair.approve",
+              opts,
+              {
+                requestId,
+              },
+              {
+                scopes,
+              },
+            );
+          } catch (error) {
+            if (!isUnknownNodePairRequestIdError(error)) {
+              throw error;
+            }
+            throw createNodePairRequestIdMessageError(
+              await buildUnknownNodePairRequestIdMessage(opts, requestId),
+            );
+          }
           defaultRuntime.writeJson(result);
         });
       }),
