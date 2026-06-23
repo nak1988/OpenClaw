@@ -23,6 +23,13 @@ function normalizeSkipDeferral(value: unknown): boolean {
 }
 
 /** Gateway request handlers for safe restart coordination. */
+function normalizeDeferralTimeoutMs(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value <= 0 ? 0 : Math.floor(value);
+  }
+  return undefined;
+}
+
 export const restartHandlers: GatewayRequestHandlers = {
   "gateway.restart.request": async ({ respond, params }) => {
     if (!isRestartRequestParams(params)) {
@@ -33,10 +40,12 @@ export const restartHandlers: GatewayRequestHandlers = {
       );
       return;
     }
+    const deferralTimeoutMs = normalizeDeferralTimeoutMs(params.deferralTimeoutMs);
     const result = requestSafeGatewayRestart({
       reason: normalizeReason(params.reason),
       delayMs: 0,
       skipDeferral: normalizeSkipDeferral(params.skipDeferral),
+      ...(deferralTimeoutMs !== undefined ? { deferralTimeoutMs } : {}),
     });
     respond(true, result);
   },
