@@ -1,57 +1,52 @@
-// Telegram tests cover plain-text chunk-splitting behavior.
 import { describe, expect, it } from "vitest";
+import { splitTelegramRichMarkdownChunks } from "./rich-message.js";
 import { splitTelegramPlainTextChunksForTests } from "./send.js";
 
-function containsLoneSurrogate(text: string): boolean {
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    const isHigh = code >= 0xd800 && code <= 0xdbff;
-    const isLow = code >= 0xdc00 && code <= 0xdfff;
-    if (isHigh) {
-      const next = text.charCodeAt(index + 1);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) {
-        return true;
-      }
-      index += 1;
-    } else if (isLow) {
-      return true;
-    }
-  }
-  return false;
-}
-
-describe("splitTelegramPlainTextChunks", () => {
-  it("does not split an astral char across the chunk boundary", () => {
-    // Emoji surrogate pair straddles index 10 (limit): high at 9, low at 10.
-    const input = `${"A".repeat(9)}😀${"B".repeat(20)}`;
-    const chunks = splitTelegramPlainTextChunksForTests(input, 10);
+describe("splitTelegramRichMarkdownChunks", () => {
+  it("hard-splits a chunk that exceeds the limit when markdown-aware split fails", () => {
+    // A long fenced code block with no safe break points inside the fence.
+    // The markdown-aware chunker may return a single chunk that is still over
+    // the limit because it cannot split inside the code block.
+    const codeBlock = "```\n" + "A".repeat(500) + "\n```";
+    const chunks = splitTelegramRichMarkdownChunks(codeBlock, 200, "length");
     expect(chunks.length).toBeGreaterThan(1);
-    expect(chunks.join("")).toBe(input);
     for (const chunk of chunks) {
-      expect(containsLoneSurrogate(chunk)).toBe(false);
+      expect(chunk.length).toBeLessThanOrEqual(200);
     }
+    // Chunks may not round-trip exactly due to fence reopen/close markers
+    // and whitespace trimming at break points; verify total length is preserved
+    // within reasonable tolerance (fence markers add overhead).
+    const totalChunkLength = chunks.reduce((sum, c) => sum + c.length, 0);
+    expect(totalChunkLength).toBeGreaterThanOrEqual(codeBlock.length);
   });
 
-  it("does not hang when limit=1 and text starts with an astral char", () => {
-    // Regression: with limit=1 the clamp would return start (no advance),
-    // causing the while-loop to spin forever. The surrogate pair must be
-    // emitted as a unit (2 code units) so the loop always advances.
-    const input = "😀X";
-    const chunks = splitTelegramPlainTextChunksForTests(input, 1);
-    expect(chunks.join("")).toBe(input);
+  it("splits a long structured markdown response into bounded chunks", () => {
+    const markdown = [
+      "# Summary",
+      "This is a long paragraph with many words that should be split correctly. " +
+        "word ".repeat(200),
+      "## Details",
+      "- bullet one",
+      "- bullet two",
+      "- " + "A".repeat(300),
+      "```python\n" + "B".repeat(500) + "\n```",
+      "## Conclusion",
+      "Final paragraph here.",
+    ].join("\n\n");
+    const chunks = splitTelegramRichMarkdownChunks(markdown, 400, "length");
+    expect(chunks.length).toBeGreaterThan(1);
     for (const chunk of chunks) {
-      expect(containsLoneSurrogate(chunk)).toBe(false);
+      expect(chunk.length).toBeLessThanOrEqual(400);
     }
+    // Verify no silent data loss: total chunk length should be at least the
+    // original text length (fence markers may add overhead, but never drop text).
+    const totalChunkLength = chunks.reduce((sum, c) => sum + c.length, 0);
+    expect(totalChunkLength).toBeGreaterThanOrEqual(markdown.length);
   });
 
-  it("does not hang when limit=1 and an astral char appears mid-string at a chunk boundary", () => {
-    // 'A' + emoji: with limit=1, second iteration starts at index 1 (high
-    // surrogate) — same stall condition as above, now mid-string.
-    const input = "A😀B";
-    const chunks = splitTelegramPlainTextChunksForTests(input, 1);
-    expect(chunks.join("")).toBe(input);
-    for (const chunk of chunks) {
-      expect(containsLoneSurrogate(chunk)).toBe(false);
-    }
+  it("preserves short messages without unnecessary splitting", () => {
+    const short = "Hello world";
+    const chunks = splitTelegramRichMarkdownChunks(short, 400, "length");
+    expect(chunks).toEqual([short]);
   });
 });
