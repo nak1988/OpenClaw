@@ -53,6 +53,7 @@ const XL_CONTEXT_TOOL_RESULT_TOKENS = 200_000;
  */
 const MIN_KEEP_CHARS = 2_000;
 const RECOVERY_MIN_KEEP_CHARS = 0;
+const AGGREGATE_REDUCTION_QUANTUM_RATIO = 0.2;
 
 type ToolResultTruncationOptions = {
   suffix?: string | ((truncatedChars: number) => string);
@@ -399,6 +400,7 @@ export function truncateOversizedToolResultsInMessages(
     maxChars,
     aggregateBudgetChars,
     minKeepChars: RECOVERY_MIN_KEEP_CHARS,
+    aggregateReductionQuantumRatio: AGGREGATE_REDUCTION_QUANTUM_RATIO,
   });
   if (projectionState) {
     for (const [index] of messages.entries()) {
@@ -596,6 +598,7 @@ function buildAggregateToolResultReplacements(params: {
   branch: ToolResultBranchEntry[];
   aggregateBudgetChars: number;
   minKeepChars?: number;
+  aggregateReductionQuantumRatio?: number;
 }): ToolResultReplacement[] {
   const minKeepChars = params.minKeepChars ?? MIN_KEEP_CHARS;
   const candidates = params.branch
@@ -636,7 +639,17 @@ function buildAggregateToolResultReplacements(params: {
     return [];
   }
 
-  let remainingReduction = totalChars - params.aggregateBudgetChars;
+  const aggregateOverflowChars = totalChars - params.aggregateBudgetChars;
+  // Live prompt projection uses a coarse reduction quantum and takes each
+  // selected old result to its stable floor, avoiding progressive shaving when
+  // newer tail output is appended. Persisted recovery leaves the ratio undefined.
+  const aggregateReductionQuantumChars =
+    params.aggregateReductionQuantumRatio !== undefined
+      ? Math.max(1, Math.ceil(params.aggregateBudgetChars * params.aggregateReductionQuantumRatio))
+      : 1;
+  let remainingReduction =
+    Math.ceil(aggregateOverflowChars / aggregateReductionQuantumChars) *
+    aggregateReductionQuantumChars;
   const replacements: Array<{ entryId: string; message: AgentMessage }> = [];
 
   // Spend aggregate reduction on older entries first so fresh tool output stays intact.
@@ -656,7 +669,10 @@ function buildAggregateToolResultReplacements(params: {
       continue;
     }
 
-    const requestedReduction = Math.min(reducibleChars, remainingReduction);
+    const requestedReduction =
+      params.aggregateReductionQuantumRatio !== undefined
+        ? reducibleChars
+        : Math.min(reducibleChars, remainingReduction);
     const targetChars = Math.max(minTruncatedTextChars, candidate.textLength - requestedReduction);
     const truncatedMessage = truncateToolResultMessage(candidate.message, targetChars, {
       minKeepChars,
@@ -800,6 +816,7 @@ function buildToolResultReplacementPlan(params: {
   maxChars: number;
   aggregateBudgetChars: number;
   minKeepChars?: number;
+  aggregateReductionQuantumRatio?: number;
 }): {
   replacements: ToolResultReplacement[];
   oversizedReplacementCount: number;
@@ -825,6 +842,7 @@ function buildToolResultReplacementPlan(params: {
     branch: oversizedTrimmedBranch,
     aggregateBudgetChars: params.aggregateBudgetChars,
     minKeepChars,
+    aggregateReductionQuantumRatio: params.aggregateReductionQuantumRatio,
   });
   const aggregateReducibleChars = calculateReplacementReduction(
     oversizedTrimmedBranch,
