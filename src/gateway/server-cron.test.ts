@@ -175,7 +175,8 @@ vi.mock("../agents/agent-bundle-mcp-tools.js", () => ({
   retireSessionMcpRuntime: retireSessionMcpRuntimeMock,
 }));
 
-import { buildGatewayCronService } from "./server-cron.js";
+import type { CronJob } from "../cron/types.js";
+import { buildGatewayCronService, fireOnExitJob } from "./server-cron.js";
 
 function createCronConfig(name: string): OpenClawConfig {
   const tmpDir = path.join(os.tmpdir(), `${name}-${Date.now()}`);
@@ -1470,5 +1471,62 @@ describe("buildGatewayCronService", () => {
     } finally {
       state.cron.stop();
     }
+  });
+});
+
+describe("fireOnExitJob (on-exit fire routing)", () => {
+  const job = (payload: unknown, extra: Partial<CronJob> = {}): CronJob =>
+    ({ id: "job-x", payload, ...extra }) as unknown as CronJob;
+
+  it("executes an agentTurn payload via the force-run path, not a text wake", async () => {
+    const run = vi.fn(async () => {});
+    const wake = vi.fn();
+    await fireOnExitJob(job({ kind: "agentTurn", message: "go" }), { exitCode: 0 }, { run, wake });
+    expect(run).toHaveBeenCalledWith("job-x");
+    expect(wake).not.toHaveBeenCalled();
+  });
+
+  it("executes a command payload via the force-run path", async () => {
+    const run = vi.fn(async () => {});
+    const wake = vi.fn();
+    await fireOnExitJob(
+      job({ kind: "command", argv: ["echo", "hi"] }),
+      { exitCode: 0 },
+      { run, wake },
+    );
+    expect(run).toHaveBeenCalledWith("job-x");
+    expect(wake).not.toHaveBeenCalled();
+  });
+
+  it("wakes the originating session with the exit note for a systemEvent payload", async () => {
+    const run = vi.fn(async () => {});
+    const wake = vi.fn();
+    await fireOnExitJob(
+      job({ kind: "systemEvent", text: "done" }, { sessionKey: "sk-1", agentId: "agent-1" }),
+      { exitCode: 3 },
+      { run, wake },
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(wake).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: "now",
+        text: expect.stringContaining("exited with code 3"),
+        sessionKey: "sk-1",
+        agentId: "agent-1",
+      }),
+    );
+  });
+
+  it("notes a signal termination when the exit code is null", async () => {
+    const run = vi.fn(async () => {});
+    const wake = vi.fn();
+    await fireOnExitJob(
+      job({ kind: "systemEvent", text: "done" }),
+      { exitCode: null },
+      { run, wake },
+    );
+    expect(wake).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("terminated by signal") }),
+    );
   });
 });

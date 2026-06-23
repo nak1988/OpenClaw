@@ -44,7 +44,7 @@ export type CronFieldKey =
 
 export type CronFieldErrors = Partial<Record<CronFieldKey, string>>;
 
-export type CronJobsScheduleKindFilter = "all" | "at" | "every" | "cron";
+export type CronJobsScheduleKindFilter = "all" | "at" | "every" | "cron" | "on-exit";
 export type CronJobsLastStatusFilter = "all" | CronRunStatus | "unknown";
 export type CronRunsLoadStatus = "ok" | "error" | "skipped";
 
@@ -412,9 +412,14 @@ export function getVisibleCronJobs(
   });
 }
 
-function resolveCronJobScheduleKind(job: CronJob): CronJob["schedule"]["kind"] | null {
+function resolveCronJobScheduleKind(job: CronJob): string | null {
   const scheduleKind = (job.schedule as { kind?: unknown } | null | undefined)?.kind;
-  if (scheduleKind === "at" || scheduleKind === "every" || scheduleKind === "cron") {
+  if (
+    scheduleKind === "at" ||
+    scheduleKind === "every" ||
+    scheduleKind === "cron" ||
+    scheduleKind === "on-exit"
+  ) {
     return scheduleKind;
   }
   return null;
@@ -568,7 +573,7 @@ function jobToForm(job: CronJob, prev: CronFormState): CronFormState {
     const parsed = parseEverySchedule(job.schedule.everyMs);
     next.everyAmount = parsed.everyAmount;
     next.everyUnit = parsed.everyUnit;
-  } else {
+  } else if (job.schedule.kind === "cron") {
     next.cronExpr = job.schedule.expr;
     next.cronTz = job.schedule.tz ?? "";
     const staggerFields = parseStaggerSchedule(job.schedule.staggerMs);
@@ -576,6 +581,8 @@ function jobToForm(job: CronJob, prev: CronFormState): CronFormState {
     next.staggerAmount = staggerFields.staggerAmount;
     next.staggerUnit = staggerFields.staggerUnit;
   }
+  // Other schedule kinds (e.g. on-exit) are shown read-only in the list and have no
+  // editable schedule form fields; leave the cron/at/every fields at their defaults.
 
   return normalizeCronFormState(next);
 }
@@ -712,11 +719,18 @@ export async function addCronJob(state: CronState): Promise<boolean> {
       return;
     }
 
-    const schedule = buildCronSchedule(form);
     const editingJob = state.cronEditingJobId
       ? state.cronJobs.find((job) => job.id === state.cronEditingJobId)
       : undefined;
     const editingPayload = editingJob ? getCronJobPayload(editingJob) : null;
+    // Preserve a schedule kind the form can't represent (e.g. on-exit) instead of
+    // rebuilding it from the at/every/cron fields. Omitting schedule from the update
+    // patch keeps the stored on-exit schedule intact (mirrors preserveLockedPayload).
+    const preserveSchedule = Boolean(
+      state.cronEditingJobId &&
+      (editingJob?.schedule as { kind?: string } | undefined)?.kind === "on-exit",
+    );
+    const schedule = preserveSchedule ? undefined : buildCronSchedule(form);
     const preserveLockedPayload = Boolean(
       state.cronEditingJobId && form.payloadLocked && editingPayload?.kind === "command",
     );
@@ -767,12 +781,14 @@ export async function addCronJob(state: CronState): Promise<boolean> {
       sessionKey,
       enabled: form.enabled,
       deleteAfterRun: form.deleteAfterRun,
-      schedule,
       sessionTarget: form.sessionTarget,
       wakeMode: form.wakeMode,
       delivery,
       failureAlert,
     };
+    if (schedule) {
+      job.schedule = schedule;
+    }
     if (payload) {
       job.payload = payload;
     }

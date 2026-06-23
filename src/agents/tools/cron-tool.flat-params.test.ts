@@ -115,6 +115,99 @@ describe("cron tool flat-params", () => {
     });
   });
 
+  it("recovers flat on-exit schedule shorthand (kind/command/cwd) for add", async () => {
+    const tool = createCronTool(undefined, { callGatewayTool: callGatewayToolMock });
+
+    await tool.execute("call-flat-onexit-add", {
+      action: "add",
+      name: "rebuild on exit",
+      kind: "on-exit",
+      command: "pnpm build",
+      cwd: "/repo",
+      message: "rebuilt",
+    });
+
+    const [method, _gatewayOpts, params] = firstGatewayToolCall<Record<string, unknown>>();
+    expect(method).toBe("cron.add");
+    expect(params.schedule).toEqual({
+      kind: "on-exit",
+      command: "pnpm build",
+      cwd: "/repo",
+    });
+    expect(params.payload).toEqual({
+      kind: "agentTurn",
+      message: "rebuilt",
+    });
+    // No-leak: the flat kind/command/cwd are recovered INTO schedule, never left at
+    // the gateway-job top level (a stray top-level kind survives normalize otherwise).
+    expect(params).not.toHaveProperty("kind");
+    expect(params).not.toHaveProperty("command");
+    expect(params).not.toHaveProperty("cwd");
+  });
+
+  it("infers on-exit from a flat command without an explicit kind for add", async () => {
+    const tool = createCronTool(undefined, { callGatewayTool: callGatewayToolMock });
+
+    await tool.execute("call-flat-onexit-infer", {
+      action: "add",
+      name: "watch build",
+      command: "make",
+      message: "done",
+    });
+
+    const [, , params] = firstGatewayToolCall<Record<string, unknown>>();
+    expect(params.schedule).toEqual({
+      kind: "on-exit",
+      command: "make",
+    });
+    expect(params).not.toHaveProperty("command");
+  });
+
+  it("recovers flat on-exit schedule shorthand (kind/command/cwd) for update", async () => {
+    const tool = createCronTool(undefined, { callGatewayTool: callGatewayToolMock });
+
+    await tool.execute("call-flat-onexit-update", {
+      action: "update",
+      jobId: "job-onexit",
+      kind: "on-exit",
+      command: "pnpm build",
+      cwd: "/repo",
+    });
+
+    const [method, , params] = firstGatewayToolCall<{
+      id?: string;
+      patch?: Record<string, unknown>;
+    }>();
+    expect(method).toBe("cron.update");
+    expect(params.id).toBe("job-onexit");
+    expect(params.patch?.schedule).toEqual({
+      kind: "on-exit",
+      command: "pnpm build",
+      cwd: "/repo",
+    });
+    // No-leak on the update patch: explicit flat kind/command/cwd must not survive.
+    expect(params.patch).not.toHaveProperty("kind");
+    expect(params.patch).not.toHaveProperty("command");
+    expect(params.patch).not.toHaveProperty("cwd");
+  });
+
+  it("infers on-exit from a flat command without an explicit kind for update", async () => {
+    const tool = createCronTool(undefined, { callGatewayTool: callGatewayToolMock });
+
+    await tool.execute("call-flat-onexit-update-infer", {
+      action: "update",
+      jobId: "job-infer",
+      command: "make",
+    });
+
+    const [, , params] = firstGatewayToolCall<{ patch?: Record<string, unknown> }>();
+    expect(params.patch?.schedule).toEqual({
+      kind: "on-exit",
+      command: "make",
+    });
+    expect(params.patch).not.toHaveProperty("command");
+  });
+
   it("passes local cron wall-clock expression and timezone through add", async () => {
     const tool = createCronTool(undefined, { callGatewayTool: callGatewayToolMock });
 
